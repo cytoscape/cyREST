@@ -1,16 +1,20 @@
 package org.cytoscape.rest.internal.task;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import javax.ws.rs.Path;
-import javax.ws.rs.core.Feature;
-import javax.ws.rs.ext.Provider;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.Feature;
+import jakarta.ws.rs.ext.Provider;
 
 import org.cytoscape.rest.internal.CyRESTConstants;
+import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.task.NetworkTaskFactory;
 import org.cytoscape.task.NetworkViewCollectionTaskFactory;
 import org.cytoscape.task.NetworkViewTaskFactory;
@@ -27,12 +31,49 @@ import org.osgi.util.tracker.ServiceTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+
 public class AutomationAppTracker extends ServiceTracker implements BundleListener
 {
 	private final static Logger logger = LoggerFactory.getLogger(AutomationAppTracker.class);
 	
 	Map<Bundle, Set<Object>> bundles;
 	Map<String, Map<String, Bundle>> commandBundles;
+
+	/** Called (outside any lock) whenever a JAX-RS resource/provider service is added or removed. */
+	private volatile Runnable changeListener;
+
+	public void setChangeListener(Runnable listener) {
+		this.changeListener = listener;
+	}
+
+	private void fireChanged() {
+		final Runnable l = changeListener;
+		if (l != null) {
+			try {
+				l.run();
+			} catch (Throwable t) {
+				logger.error("Error notifying the REST whiteboard", t);
+			}
+		}
+	}
+
+	/** All currently tracked services that are JAX-RS resources, providers or features. */
+	public List<Object> getJaxrsServices() {
+		final List<Object> result = new ArrayList<Object>();
+		synchronized (bundles) {
+			for (Set<Object> services : bundles.values()) {
+				for (Object service : services) {
+					if (isJaxrsService(service))
+						result.add(service);
+				}
+			}
+		}
+		return result;
+	}
+
+	private boolean isJaxrsService(Object service) {
+		return service != null && (hasRegisterableAnnotation(service) || service instanceof Feature);
+	}
 
 	public AutomationAppTracker( BundleContext context, Filter filter) {
 		super( context, filter, null );
@@ -41,13 +82,22 @@ public class AutomationAppTracker extends ServiceTracker implements BundleListen
 	}
 
 	public Set<Bundle> getAppBundles() {
-		
-		return Collections.unmodifiableSet(bundles.keySet());
+		synchronized (bundles) {
+			return Collections.unmodifiableSet(new HashSet<Bundle>(bundles.keySet()));
+		}
+	}
+
+	public Set<Object> getServices(Bundle bundle) {
+		synchronized (bundles) {
+			final Set<Object> services = bundles.get(bundle);
+			return Collections.unmodifiableSet(services == null ? new HashSet<Object>() : new HashSet<Object>(services));
+		}
 	}
 	
 	private void delegateAddService( ServiceReference reference, Object service ) {
 		if( isAutomationService(reference, service )) {
 			addAutomationService(reference.getBundle(), service);
+			fireChanged();
 		}
 		if (isCommand(reference, service)) {
 			addAutomationService(reference.getBundle(), service);
@@ -82,24 +132,57 @@ public class AutomationAppTracker extends ServiceTracker implements BundleListen
 	
 	@Override
 	public Object addingService( ServiceReference reference ) {
+		if (reference == null) return null;
 		Object service = super.addingService(reference);
 		delegateAddService( reference, service );
 		return service;
 	}
 
 	private void addAutomationService(Bundle bundle, Object service) {
-		Set<Object> services = bundles.get(bundle);
-		if (services == null) {
-			services = new HashSet<Object>();
+		// System.out.println("addAutomationService: "+service);
+		synchronized (bundles) {
+			Set<Object> services = bundles.get(bundle);
+			if (services == null) {
+				services = new HashSet<Object>();
+			}
+			services.add(service);
+			bundles.put(bundle, services);
 		}
-		services.add(service);
-		bundles.put(bundle, services);
+		initService(service);
+	}
+
+	private void initService(Object service) {
+		// System.out.println("initService: "+service);
+		/*
+		try {
+			Method method;
+			if ((method = getMethod(service, "init", ResourceManager.class)) != null) {
+				// System.out.println("Calling "+service+".init(ResourceManager)");
+				method.invoke(service,manager);
+				// System.out.println("done");
+			} else if ((method = getMethod(service, "init", CyServiceRegistrar.class)) != null) {
+				method.invoke(service,manager.getServiceRegistrar());
+			}
+		} catch (Exception iae) {
+			logger.error("Unable to initialize: "+service);
+		}
+		*/
+	}
+
+	private Method getMethod(Object obj, String methodName, Class<?>... parameterTypes) {
+		try {
+			Method method = obj.getClass().getMethod(methodName, parameterTypes);
+			return method;
+		} catch (NoSuchMethodException e) {
+			return null;
+		}
 	}
 
 	private void addCommand(ServiceReference serviceReference) {
 		
 		String command = serviceReference.getProperty(ServiceProperties.COMMAND).toString();
 		String commandNamespace = serviceReference.getProperty(ServiceProperties.COMMAND_NAMESPACE).toString();
+		// System.out.println("addCommand: "+commandNamespace+" "+command);
 		Map<String, Bundle> commandMap = commandBundles.get(commandNamespace);
 		if (commandMap == null) {
 			commandMap = new HashMap<String, Bundle>();
@@ -110,16 +193,21 @@ public class AutomationAppTracker extends ServiceTracker implements BundleListen
 	
 	@Override
 	public void removedService( ServiceReference reference, Object service ) {
-		Set<Object> bundleServices = bundles.get(reference.getBundle());
-		if (bundleServices != null) {
-			bundleServices.remove(service);
-			if (bundleServices.size() > 0) {
-				bundles.put(reference.getBundle(), bundleServices);
-			} else {
-				bundles.remove(reference.getBundle());
+		boolean changed = false;
+		synchronized (bundles) {
+			Set<Object> bundleServices = bundles.get(reference.getBundle());
+			if (bundleServices != null) {
+				changed = bundleServices.remove(service) && isJaxrsService(service);
+				if (bundleServices.size() > 0) {
+					bundles.put(reference.getBundle(), bundleServices);
+				} else {
+					bundles.remove(reference.getBundle());
+				}
 			}
 		}
 		super.removedService(reference, service);
+		if (changed)
+			fireChanged();
 	}
 
 	@Override
@@ -178,7 +266,12 @@ public class AutomationAppTracker extends ServiceTracker implements BundleListen
 	@Override
 	public void bundleChanged(BundleEvent event) {
 		if (event.getType() == BundleEvent.STOPPING  || event.getType() == BundleEvent.STOPPED || event.getType() == BundleEvent.UNINSTALLED) {
-			bundles.remove(event.getBundle());
+			final boolean had;
+			synchronized (bundles) {
+				had = bundles.remove(event.getBundle()) != null;
+			}
+			if (had)
+				fireChanged();
 		}
 	}
 

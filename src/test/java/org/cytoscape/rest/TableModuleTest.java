@@ -1,48 +1,26 @@
 package org.cytoscape.rest;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import java.io.FileReader;
-import java.io.Reader;
 import java.util.ArrayList;
 import java.util.Collection;
 
-import javax.script.Bindings;
-import javax.script.ScriptEngine;
-import javax.script.ScriptEngineManager;
 
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyTable;
 import org.cytoscape.model.NetworkTestSupport;
 import org.cytoscape.rest.internal.serializer.TableModule;
-import org.junit.After;
-import org.junit.Before;
 import org.junit.Test;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 public class TableModuleTest {
 
 	private ObjectMapper tableObjectMapper;
 	private final NetworkTestSupport testSupport = new NetworkTestSupport();
-
-	protected ScriptEngine jsEngine;
-	protected Bindings bindings;
-
-	@Before
-	public void setUp() throws Exception {
-		final ScriptEngineManager manager = new ScriptEngineManager();
-		jsEngine = manager.getEngineByExtension("js");
-		
-		assertNotNull(jsEngine);
-		
-		bindings = jsEngine.createBindings();
-	}
-
-	@After
-	public void tearDown() throws Exception {
-	}
 
 	@Test
 	public void testTableSerializer() throws Exception {
@@ -56,12 +34,9 @@ public class TableModuleTest {
 		final String serializedTable = tableObjectMapper.writeValueAsString(tables);
 		assertNotNull(serializedTable);
 		
-		System.out.println(serializedTable);
-		
 		assertTrue(serializedTable.contains("\"description\""));
 		
-		// parse JSON with JS Engine
-		parseJsonInJavaScript(serializedTable);
+		checkParsedTable(serializedTable);
 		
 	}
 	
@@ -81,17 +56,17 @@ public class TableModuleTest {
 	}
 
 
-	private final void parseJsonInJavaScript(final String result) throws Exception {
-		bindings.put("result", result);
-		
-		// This is the actual test cases written in JavaScript.
-		final Reader scriptReader = new FileReader("./src/test/resources/table_test.js");
-		
-		final Object jsResult = jsEngine.eval(scriptReader, bindings);
-		scriptReader.close();
-		
-		assertNotNull(jsResult);
-		assertTrue(jsResult instanceof Boolean);
-		assertTrue((Boolean)jsResult);
+	/**
+	 * Parse the serialized tables back and check their structure: one table, with rows, keyed by SUID.
+	 * (This used to be checked in JavaScript through javax.script; Java 15+ ships no JavaScript engine.)
+	 */
+	private void checkParsedTable(final String result) throws Exception {
+		final JsonNode tables = new ObjectMapper().readTree(result);
+		assertTrue("expected a JSON array of tables", tables.isArray());
+		assertEquals(1, tables.size());
+
+		final JsonNode table = tables.get(0);
+		assertTrue("table has no rows", table.hasNonNull("rows"));
+		assertEquals("SUID", table.path("primaryKey").asText());
 	}
 }

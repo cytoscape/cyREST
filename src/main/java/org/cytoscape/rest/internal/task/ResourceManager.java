@@ -1,118 +1,103 @@
 package org.cytoscape.rest.internal.task;
 
-import java.util.ArrayList;
-import java.util.Hashtable;
-import java.util.List;
-import java.util.Map;
-import java.util.Properties;
+import org.cytoscape.rest.internal.BundleResourceProvider;
+import org.cytoscape.rest.internal.CyNetworkViewWriterFactoryManager;
+import org.cytoscape.rest.internal.task.AutomationAppTracker;
 
-import org.cytoscape.rest.internal.CyRESTConstants;
-import org.cytoscape.rest.internal.resource.CyRESTSwagger;
-import org.cytoscape.rest.internal.resource.apps.AppConstants;
+import org.cytoscape.io.read.InputStreamTaskFactory;
+import org.cytoscape.io.write.CyNetworkViewWriterFactory;
+import org.cytoscape.service.util.CyServiceRegistrar;
+
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.InvalidSyntaxException;
-import org.osgi.framework.ServiceRegistration;
+
+import org.osgi.service.component.annotations.Component;
+import org.osgi.util.tracker.ServiceTracker;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.inject.Guice;
-import com.google.inject.Injector;
-import com.google.inject.Module;
+//@Component(service=ResourceManager.class, immediate=true)
+public class ResourceManager {
+ private final static Logger logger = LoggerFactory.getLogger(ResourceManager.class);
 
-/**
- * This registers/unregisters the CyREST core JAX-RS annotated resources to the OSGi context.
- */
-public final class ResourceManager {
+  public static final String PORT_NUMBER_PROP = "rest.port";
+  public static final Integer DEF_PORT_NUMBER = 1234;
 
-	private final static Logger logger = LoggerFactory.getLogger(ResourceManager.class);
-	
-	public static final String PORT_NUMBER_PROP = "rest.port";
-	public static final Integer DEF_PORT_NUMBER = 1234;
+  // Note; this used to be used
+  public static final String HOST = "localhost";
 
-	// Note; this used to be used 
-	public static final String HOST = "localhost";
+	public String cyRESTPort;
 
-	private CyRESTSwagger swagger;
+	public CyServiceRegistrar serviceRegistrar;
+	public AutomationAppTracker appTracker;
+	public CyNetworkViewWriterFactoryManager viewWriterFactoryManager;
+	public ServiceTracker cytoscapeJsWriterFactory;
+	public ServiceTracker cytoscapeJsReaderFactory;
+	public BundleResourceProvider resourceProvider; 
+	public BundleContext bundleContext;
 
-	private SwaggerResourceTracker swaggerResourceTracker;
-
-	private long loadTime;
-
-	private BundleContext bundleContext;
-
-	private final List<ServiceRegistration> serviceRegistrations;
-
-	public final Class<?>[] coreResourceClasses;
-
-	private final Module coreServicesModule;
-
-	private final Map<Class<?>, Module> shimResources;
-
-	public ResourceManager(final BundleContext bundleContext, final Class<?>[] coreResourceClasses, final Module coreServicesModule, final Map<Class<?>, Module> shimResources) throws InvalidSyntaxException {
-
+	public ResourceManager(final CyServiceRegistrar serviceRegistrar,
+			                   final BundleResourceProvider resourceProvider,
+			                   final BundleContext bundleContext,
+												 final ServiceTracker cytoscapeJsReaderFactory,
+												 final ServiceTracker cytoscapeJsWriterFactory,
+												 final String cyRESTPort) {
+		this.serviceRegistrar = serviceRegistrar;
+		this.resourceProvider = resourceProvider;
+		this.cyRESTPort = cyRESTPort;
 		this.bundleContext = bundleContext;
+		this.cytoscapeJsReaderFactory = cytoscapeJsReaderFactory;
+		this.cytoscapeJsWriterFactory = cytoscapeJsWriterFactory;
+		this.viewWriterFactoryManager = new CyNetworkViewWriterFactoryManager();
 
-		this.coreResourceClasses = coreResourceClasses;
-
-		this.coreServicesModule = coreServicesModule;
-
-		this.shimResources = shimResources;
-
-		this.serviceRegistrations = new ArrayList<ServiceRegistration>();
-
+    serviceRegistrar.registerServiceListener(viewWriterFactoryManager, "addFactory", "removeFactory",
+        CyNetworkViewWriterFactory.class);
 	}
 
-	//TODO Add this config to integration testing, otherwise our tests and reality could be out of sync.
-	public void registerResourceServices() throws Exception 
-	{
-		loadTime = System.currentTimeMillis();
-
-		Injector injector = Guice.createInjector(coreServicesModule);
-
-		for (Class<?> clazz : coreResourceClasses){
-			Object instance = injector.getInstance(clazz);
-			serviceRegistrations.add(bundleContext.registerService(clazz.getName(), instance, new Hashtable<String, Object>()));
-		}
-
-		for (Map.Entry<Class<?>, Module> entry : shimResources.entrySet()){
-			if (AppConstants.hasValidAppRoot(entry.getKey()))
-			{
-				Object instance = injector.getInstance(entry.getKey());
-				if (entry.getValue() != null)
-				{
-					Injector appInjector = Guice.createInjector(entry.getValue());
-					appInjector.injectMembers(instance);
-				}
-				serviceRegistrations.add(bundleContext.registerService(entry.getKey().getName(), instance, new Hashtable<String, Object>()));
-			}
-			else
-			{
-				logger.error("App resource " + entry.getKey().getName() + " has an invalid @Path annotation, and could not be loaded.");
-			}
-		}
-
-		//serviceRegistrations.add(bundleContext.registerService(ServletExceptionMapper.class.getName(), new ServletExceptionMapper(), new Properties()));
-		
-		
-
-		swagger = injector.getInstance(CyRESTSwagger.class);
-
-		swaggerResourceTracker = new SwaggerResourceTracker(bundleContext,bundleContext.createFilter(CyRESTConstants.ANY_SERVICE_FILTER), swagger);
-		swaggerResourceTracker.open();
-
-		serviceRegistrations.add(bundleContext.registerService(CyRESTSwagger.class.getName(), swagger, new Hashtable<String, Object>()));
-
-		loadTime = System.currentTimeMillis() - loadTime;
-
-		logger.info("========== Cytoscape RESTful API registered core resources in (" + loadTime + ") milliseconds.");
+	public CyServiceRegistrar getServiceRegistrar() {
+		return serviceRegistrar;
 	}
 
-	public void unregisterResourceServices() {
-		for (ServiceRegistration serviceRegistration : serviceRegistrations)
-		{
-			serviceRegistration.unregister();
-		}
-		swaggerResourceTracker.close();
-		swaggerResourceTracker = null;
+	public <T> T getService(Class<? extends T> clazz) {
+    return serviceRegistrar.getService(clazz);
+  }
+
+  public <T> T getService(Class<? extends T> clazz, String filter) {
+    return serviceRegistrar.getService(clazz, filter);
+  }
+
+  public void registerServiceListener(Object listener, String registerMethodName, String unregisterMethodName, Class<?>clazz) {
+    serviceRegistrar.registerServiceListener(listener, registerMethodName, unregisterMethodName, clazz);
+  }
+
+	public CyNetworkViewWriterFactory getViewWriterFactory() {
+    return (CyNetworkViewWriterFactory) cytoscapeJsWriterFactory.getService();
 	}
+
+	public InputStreamTaskFactory getViewReaderFactory() {
+    return (InputStreamTaskFactory) cytoscapeJsReaderFactory.getService();
+	}
+
+	public CyNetworkViewWriterFactoryManager getViewWriterFactoryManager() {
+		return this.viewWriterFactoryManager;
+	}
+
+	public AutomationAppTracker getAutomationAppTracker() {
+		return appTracker;
+	}
+
+	public void setAutomationAppTracker(AutomationAppTracker appTracker) {
+		this.appTracker = appTracker;
+	}
+
+	public String getCyRESTPort() { return cyRESTPort; }
+
+	public void setCyRESTPort(String port) { cyRESTPort = port; }
+
+	public BundleResourceProvider getBundleResourceProvider() {
+		return resourceProvider;
+	}
+
+	public BundleContext getBundleContext() { return bundleContext; }
+
 }

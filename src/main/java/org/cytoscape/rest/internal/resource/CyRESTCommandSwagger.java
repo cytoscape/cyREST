@@ -1,36 +1,52 @@
 package org.cytoscape.rest.internal.resource;
 
 import java.io.IOException;
-import java.lang.reflect.InvocationTargetException;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 
-import javax.inject.Singleton;
-import javax.swing.SwingUtilities;
-import javax.validation.constraints.NotNull;
-import javax.ws.rs.GET;
-import javax.ws.rs.Path;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+// import jakarta.ws.rs.core.MediaType;
 
+import org.osgi.service.component.annotations.Reference;
+
+import org.cytoscape.application.CyApplicationManager;
+import org.cytoscape.ci.CISwaggerConstants;
 import org.cytoscape.ci.model.CIError;
 import org.cytoscape.ci.model.CIResponse;
 import org.cytoscape.command.AvailableCommands;
 import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.model.CyNetwork;
+import org.cytoscape.model.CyNetworkFactory;
+import org.cytoscape.model.CyNetworkManager;
 import org.cytoscape.model.CyTable;
 import org.cytoscape.model.SavePolicy;
+import org.cytoscape.view.model.CyNetworkView;
+import org.cytoscape.view.model.CyNetworkViewFactory;
+import org.cytoscape.view.model.CyNetworkViewManager;
+import org.cytoscape.work.util.ListMultipleSelection;
+import org.cytoscape.work.util.ListSingleSelection;
+
+import org.cytoscape.rest.internal.CyRESTConstants;
 import org.cytoscape.rest.internal.commands.resources.CommandResource;
 import org.cytoscape.rest.internal.task.AutomationAppTracker;
 import org.cytoscape.rest.internal.task.ResourceManager;
-import org.cytoscape.view.model.CyNetworkView;
-import org.cytoscape.work.util.ListMultipleSelection;
-import org.cytoscape.work.util.ListSingleSelection;
+import org.cytoscape.rest.internal.task.SwaggerResourceTracker;
+import org.osgi.framework.BundleContext;
+import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,61 +56,105 @@ import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import com.google.inject.Inject;
 
-import io.swagger.annotations.ExternalDocs;
-import io.swagger.annotations.Info;
-import io.swagger.annotations.SwaggerDefinition;
-import io.swagger.jaxrs.Reader;
-import io.swagger.jaxrs.config.BeanConfig;
-import io.swagger.jaxrs.config.ReaderListener;
-import io.swagger.models.Model;
-import io.swagger.models.ModelImpl;
-import io.swagger.models.Operation;
-import io.swagger.models.Response;
-import io.swagger.models.Swagger;
-import io.swagger.models.parameters.BodyParameter;
-import io.swagger.models.parameters.QueryParameter;
-import io.swagger.models.properties.ObjectProperty;
-import io.swagger.models.properties.StringProperty;
-import io.swagger.converter.ModelConverters;
-import io.swagger.util.Json;
+import io.swagger.v3.core.converter.ModelConverters;
+import io.swagger.v3.core.util.Json;
+import io.swagger.v3.oas.annotations.ExternalDocumentation;
+import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.servers.Server;
+import io.swagger.v3.oas.integration.OpenApiConfigurationException;
+import io.swagger.v3.oas.integration.SwaggerConfiguration;
+import io.swagger.v3.oas.integration.api.OpenApiReader;
+import io.swagger.v3.jaxrs2.integration.JaxrsAnnotationScanner;
+import io.swagger.v3.jaxrs2.integration.JaxrsOpenApiContextBuilder;
+import io.swagger.v3.jaxrs2.integration.resources.OpenApiResource;
+import io.swagger.v3.jaxrs2.Reader;
+import io.swagger.v3.jaxrs2.ReaderListener;
+// import io.swagger.v3.oas.models.HttpMethod; -- use method attribute in @Operation
 
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.PathItem.HttpMethod;
+import io.swagger.v3.oas.models.Paths;
+
+// import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.BooleanSchema;
+import io.swagger.v3.oas.models.media.ByteArraySchema;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.NumberSchema;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.RequestBody;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import io.swagger.v3.oas.models.tags.Tag;
+
+
+@Component(service = CyRESTCommandSwagger.class, property = { "osgi.jaxrs.resource=true" })
 @Path("/v1/commands/swagger.json")
-@Singleton
 public class CyRESTCommandSwagger extends AbstractResource {
-	private static final Logger logger = LoggerFactory.getLogger(CyRESTCommandSwagger.class);
-
-	private static final String SWAGGER_INFO_DESCRIPTION = "An API to offer access to Cytoscape command line commands through a REST-like service."
-			+ "\n\nIn Cytoscape 3.6, this section is upgraded with support for POST access to Cytoscape commands, offering enhanced documentation as well as JSON output for some commands. **The JSON currently provided by commands in this release may be expanded or revised in future releases.**"
-			+ "\n\nAll commands are still available via GET requests, the syntax of which is described in the [Command resources](#!/Commands).\n\n";
-
 	private static final String RESOURCE_URN = "commands:swagger";
 
 	@Override
 	public String getResourceURI() {
 		return RESOURCE_URN;
 	}
-
+	
+	private static final Logger logger = LoggerFactory.getLogger(CyRESTCommandSwagger.class);
+	
 	@Override
 	public Logger getResourceLogger() {
 		return logger;
 	}
-
-	@Inject
-	@NotNull
-	AutomationAppTracker appTracker;
-
-	@Inject
-	@NotNull
-	private AvailableCommands available;
-
-	@Inject
-	protected CyEventHelper cyEventHelper;
-
+	
 	private String swaggerDefinition;
 
+
+	private static final String SWAGGER_INFO_DESCRIPTION = "An API to offer access to Cytoscape command line commands through a REST-like service."
+			+ "\n\nIn Cytoscape 3.6, this section is upgraded with support for POST access to Cytoscape commands, offering enhanced documentation as well as JSON output for some commands. **The JSON currently provided by commands in this release may be expanded or revised in future releases.**"
+			+ "\n\nAll commands are still available via GET requests, the syntax of which is described in the [Command resources](#!/Commands).\n\n";
+
+	AutomationAppTracker appTracker;
+
+	@Reference
+	protected AvailableCommands available;
+
+	@Reference
+	protected CyEventHelper cyEventHelper;
+
+	@Reference
+	protected CyApplicationManager applicationManager;
+
+	@Reference
+	protected CyNetworkManager networkManager;
+
+	@Reference
+	protected CyNetworkFactory networkFactory;
+
+	@Reference
+	protected CyNetworkViewManager networkViewManager;
+
+	@Reference
+	protected CyNetworkViewFactory networkViewFactory;
+
+	private Schema ciResponseModel;
+
 	public CyRESTCommandSwagger() {
+		super();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+		appTracker = manager.getAutomationAppTracker();
+
 		updateSwagger();
 	}
 
@@ -106,43 +166,61 @@ public class CyRESTCommandSwagger extends AbstractResource {
 		return (swaggerDefinition == null);
 	}
 
-	private Model ciResponseModel;
-
 	protected void buildSwagger() {
-		BeanConfig commandBeanConfig = new BeanConfig() {
-			public Set<Class<?>> classes() {
-				Set<Class<?>> classes = new HashSet<Class<?>>();
-				classes.add(CommandResource.class);
-				classes.add(CyRESTCommandSwaggerConfig.class);
-				return classes;
-			}
-		};
 
-		commandBeanConfig.setHost(ResourceManager.HOST + ":" + cyRESTPort);
-		commandBeanConfig.setScan(true);
-		commandBeanConfig.setPrettyPrint(true);
+		String automationAppReport = appTracker.getMarkdownReport(); 
 
-		Swagger swagger = commandBeanConfig.getSwagger();
-
-		String automationAppReport = appTracker.getMarkdownReport();
-		swagger.getInfo().setDescription(SWAGGER_INFO_DESCRIPTION + automationAppReport);
-
-		Map<String, Model> ciResponseModels = ModelConverters.getInstance().read(CIResponse.class);
+		Map<String, Schema> ciResponseModels = ModelConverters.getInstance().read(CIResponse.class);
 		ciResponseModel = ciResponseModels.get("CIResponse");
 
-		Map<String, Model> ciErrorModels = ModelConverters.getInstance().read(CIError.class);
-		Model ciErrorModel = ciErrorModels.get("CIError");
-		swagger.addDefinition("CIError", ciErrorModel);
+		// Add our two declarative classes
+		Set<Class<?>> classes = new HashSet<Class<?>>();
+		Set<String> classNames = new HashSet<String>();
+		classes.add(CommandResource.class);
+		classNames.add(CommandResource.class.toString());
 
-		addCommandPaths(swagger);
-		// serialization of the Swagger definition
+		classes.add(CyRESTCommandSwaggerConfig.class);
+		classNames.add(CyRESTCommandSwaggerConfig.class.toString());
+
+		OpenAPI openAPI = new OpenAPI()
+				.info(new io.swagger.v3.oas.models.info.Info()
+						.title("CyREST Command API")
+						.description(SWAGGER_INFO_DESCRIPTION + automationAppReport))
+				.servers(Collections.singletonList(new io.swagger.v3.oas.models.servers.Server().url(ResourceManager.HOST + ":" + manager.getCyRESTPort())));
+
+		SwaggerConfiguration oasConfiguration = new SwaggerConfiguration()
+				.openAPI(openAPI)
+				.resourcePackages(classNames)
+				.prettyPrint(true);
+
 		try {
-			Json.mapper().enable(SerializationFeature.INDENT_OUTPUT);
-			this.swaggerDefinition = Json.mapper().writeValueAsString(swagger);
+			new JaxrsOpenApiContextBuilder()
+				.openApiConfiguration(oasConfiguration)
+				.buildContext(true);
+		} catch (OpenApiConfigurationException e) {
+			logger.warn("Unable to build the OpenAPI context", e);
+		}
 
+		Reader reader = new Reader(openAPI);
+
+		for (Class<?> clazz: classes) {
+			reader.read(clazz, "", null, false, null, null, new LinkedHashSet<String>(), new ArrayList<Parameter>(), new HashSet<Class<?>>());
+		}
+
+		openAPI = reader.getOpenAPI();
+
+		addCommandPaths(openAPI);
+
+		// serialization of the Swagger definition
+		try 
+		{
+			ObjectMapper mapper = Json.mapper();
+			this.swaggerDefinition = mapper.writeValueAsString(openAPI);
 		} catch (JsonProcessingException e) {
+			e.printStackTrace();
 			throw new RuntimeException(e);
 		}
+
 	}
 
 	/**
@@ -152,7 +230,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 	 * 
 	 * @param swagger
 	 */
-	private void addCommandPaths(Swagger swagger) {
+	private void addCommandPaths(OpenAPI openAPI) {
 	
 		if (available != null) {
 
@@ -161,32 +239,36 @@ public class CyRESTCommandSwagger extends AbstractResource {
 			try {
 				for (String namespace : available.getNamespaces()) {
 					for (String command : available.getCommands(namespace)) {
-						io.swagger.models.Path testPath = new io.swagger.models.Path();
-						Operation operation = new Operation();
-						operation.addTag(namespace);
-						operation.setOperationId(namespace + "/" + command);
-						operation.setSummary(available.getDescription(namespace, command));
+						PathItem testPath = new PathItem();
+						Operation operation = new Operation()
+							.summary(available.getDescription(namespace, command))
+							.tags(Collections.singletonList(namespace))
+							.operationId(namespace + "/" + command)
+						  .description(available.getLongDescription(namespace, command) + "\n\n_App: "
+								+ appTracker.getCommandSourceApp(namespace, command) + "_")
+							.responses(new ApiResponses());
 
-						operation.setDescription(available.getLongDescription(namespace, command) + "\n\n_App: "
-								+ appTracker.getCommandSourceApp(namespace, command) + "_");
 
-						Response response = new Response();
+						ApiResponse response = new ApiResponse();
 						response.setDescription("successful operation");
 
 						boolean isJSONCapable = setSuccessfulResponse(namespace, command, available, response);
 
-						operation.addResponse("200", response);
 						if (isJSONCapable) {
 							setPostParameters(namespace, command, available, operation);
-							operation.addConsumes(MediaType.APPLICATION_JSON);
-							operation.addProduces(MediaType.APPLICATION_JSON);
+							response.setContent(new Content()
+									.addMediaType(jakarta.ws.rs.core.MediaType.APPLICATION_JSON, null));
+							operation.getResponses().addApiResponse("200", response);
 							testPath.setPost(operation);
 						} else {
 							setGetParameters(namespace, command, available, operation);
-							operation.addProduces(MediaType.TEXT_PLAIN);
+							response.setContent(new Content()
+									.addMediaType(jakarta.ws.rs.core.MediaType.APPLICATION_JSON, null));
+							operation.getResponses().addApiResponse("200", response);
 							testPath.setGet(operation);
 						}
-						swagger.path("/v1/commands/" + namespace + "/" + command, testPath);
+
+						openAPI.path("/v1/commands/" + namespace + "/" + command, testPath);
 					}
 				}
 			} finally {
@@ -204,7 +286,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 	 * @return true if this command returns JSON.
 	 */
 	private boolean setSuccessfulResponse(String namespace, String command, AvailableCommands available,
-			Response response) {
+			ApiResponse response) {
 
 		boolean isJSONCapable = available.getSupportsJSON(namespace, command);
 
@@ -212,7 +294,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 
 			String jsonExample = available.getExampleJSON(namespace, command);
 
-			ObjectProperty objectProperty = new ObjectProperty();
+			ObjectSchema objectProperty = new ObjectSchema();
 
 			ObjectMapper objectMapper = new ObjectMapper();
 			objectProperty.setProperties(ciResponseModel.getProperties());
@@ -237,17 +319,17 @@ public class CyRESTCommandSwagger extends AbstractResource {
 			} catch (IOException e) {
 				reportJSONExampleError(e, namespace, command, "IOException", objectMapper, objectProperty);
 			}
-			response.setSchema(objectProperty);
+			response.setContent(new Content().addMediaType("object",new MediaType().schema(objectProperty)));
 		} else {
-			StringProperty stringProperty = new StringProperty();
+			StringSchema stringProperty = new StringSchema();
 			stringProperty.setName("noName");
-			response.setSchema(stringProperty);
+			response.setContent(new Content().addMediaType("string",new MediaType().schema(stringProperty)));
 		}
 		return isJSONCapable;
 	}
 
 	private void reportJSONExampleError(Throwable e, String namespace, String command, String string,
-			ObjectMapper objectMapper, ObjectProperty objectProperty) {
+			ObjectMapper objectMapper, ObjectSchema objectProperty) {
 		logger.error("Error creating json example for " + namespace + " " + command + " : " + string, e);
 		JsonNode jsonNode;
 		try {
@@ -266,8 +348,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 
 	private void setGetParameters(String namespace, String command, AvailableCommands available, Operation operation) {
 		for (String argumentName : available.getArguments(namespace, command)) {
-			QueryParameter parameter = new QueryParameter();
-			parameter.setName(argumentName);
+			Parameter parameter = new Parameter().in("query").name(argumentName);
 
 			String javaType = available.getArgType(namespace, command, argumentName).toString();
 
@@ -295,23 +376,23 @@ public class CyRESTCommandSwagger extends AbstractResource {
 			}
 
 			Class<?> typeClass = available.getArgType(namespace, command, argumentName);
-			setParameterTypeAndFormatFromClass(parameter, typeClass);
+			parameter.setSchema(setParameterTypeAndFormatFromClass(typeClass));
 
 			boolean required = available.getArgRequired(namespace, command, argumentName);
 			parameter.setRequired(required);
 
-			operation.addParameter(parameter);
+			operation.addParametersItem(parameter);
 		}
 	}
 
 	private void setPostParameters(String namespace, String command, AvailableCommands available, Operation operation) {
-		BodyParameter parameter = new BodyParameter();
-		parameter.setName("body");
-
 		CommandModel model = new CommandModel(namespace, command, available);
-		// parameter.setRequired(!model.properties.isEmpty());
-		parameter.setSchema(model);
-		operation.addParameter(parameter);
+
+		RequestBody requestBody = new RequestBody()
+			                                 .content(new Content()
+																					 .addMediaType(jakarta.ws.rs.core.MediaType.APPLICATION_JSON, 
+																						             new MediaType().schema(model)));
+		operation.setRequestBody(requestBody);
 	}
 
 	CyNetwork emptyNetwork;
@@ -392,24 +473,25 @@ public class CyRESTCommandSwagger extends AbstractResource {
 		emptyView = null;
 	}
 
-	private final class CommandModel extends ModelImpl {
+	private final class CommandModel extends ArraySchema {
 
 		public CommandModel(String namespace, String command, AvailableCommands available) {
 			super();
 			for (String argument : available.getArguments(namespace, command)) {
-				StringProperty property = new StringProperty();
 
-				property.setName(argument);
+				Class<?> type = available.getArgType(namespace, command, argument);
+				Schema schema = setParameterTypeAndFormatFromClass(type);
+				schema.setName(argument);
 				String description = available.getArgLongDescription(namespace, command, argument);
+				if (description == null || description.length() == 0)
+					description = available.getArgDescription(namespace, command, argument);
 
 				String defaultString = available.getArgExampleStringValue(namespace, command, argument);
 				if (defaultString != null && defaultString.length() > 0) {
-					property.setExample(defaultString);
+					schema.setExample(defaultString);
 				}
 
 				try {
-					Class<?> type = available.getArgType(namespace, command, argument);
-
 					// FIXME This calls a deprecated method because any other way of getting the
 					// value of a tunable is
 					// extremely complicated.
@@ -424,7 +506,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 						 * if (values.contains(defaultString)) { Collections.swap(values, 0,
 						 * values.indexOf(defaultString)); }
 						 */
-						property.setEnum(values);
+						schema.setEnum(values);
 					} else if (type.equals(ListMultipleSelection.class) && value != null) {
 						StringJoiner joiner = new StringJoiner(", ", " = [", "]");
 						for (Object entry : ((ListMultipleSelection) value).getPossibleValues()) {
@@ -440,13 +522,13 @@ public class CyRESTCommandSwagger extends AbstractResource {
 					logger.error("Error handling command enum", e);
 				}
 
-				property.setDescription(description);
+				schema.setDescription(description);
 
 				boolean required = available.getArgRequired(namespace, command, argument);
 
-				this.addProperty(argument, property);
+				this.addProperty(argument, schema);
 				if (required) {
-					this.addRequired(argument);
+					this.addRequiredItem(argument);
 				}
 			}
 		}
@@ -464,8 +546,9 @@ public class CyRESTCommandSwagger extends AbstractResource {
 		}
 	}
 
-	@Produces(MediaType.APPLICATION_JSON)
+	@Produces(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
 	@GET
+	@Path("/")
 	public String get() throws JsonProcessingException {
 		updateSwagger();
 		if (swaggerDefinition == null) {
@@ -474,7 +557,7 @@ public class CyRESTCommandSwagger extends AbstractResource {
 		return swaggerDefinition;
 	}
 
-	@SwaggerDefinition(info = @Info(description = SWAGGER_INFO_DESCRIPTION, version = "V2.0.0", title = "CyREST Command API"
+	@OpenAPIDefinition(info = @Info(description = SWAGGER_INFO_DESCRIPTION, version = "V2.0.0", title = "CyREST Command API"
 	// termsOfService = "http://theweatherapi.io/terms.html",
 	// contact = @Contact(
 	// name = "Rain Moore",
@@ -490,24 +573,23 @@ public class CyRESTCommandSwagger extends AbstractResource {
 			// other, as they will
 			// cause conflicts.
 			// host = "localhost:1234",
-			basePath = "", consumes = { "application/json", "application/xml" }, produces = { "application/json",
-					"application/xml" }, schemes = { SwaggerDefinition.Scheme.HTTP }, tags = {
-
-			}, externalDocs = @ExternalDocs(value = "Cytoscape", url = "http://cytoscape.org/"))
+			servers = { @Server(url = "http://localhost:1234") }, tags = { }, 
+			            externalDocs = @ExternalDocumentation(description = "Cytoscape", url = "http://cytoscape.org/"))
 
 	public static class CyRESTCommandSwaggerConfig implements ReaderListener {
 		@Override
-		public void beforeScan(Reader arg0, Swagger swagger) {
+		public void beforeScan(OpenApiReader arg0, OpenAPI swagger) {
 
 		}
 
-		public void afterScan(Reader reader, Swagger swagger) {
+		@Override
+		public void afterScan(OpenApiReader reader, OpenAPI swagger) {
 
 		}
 	}
 
 	/**
-	 * Sets the Type and Format for the passed QueryParameter based on the passed
+	 * Sets the Type and Format for the passed Parameter based on the passed
 	 * Class produced by AvailableCommands
 	 * 
 	 * Note that this takes into account some basic primitives, plus String, but
@@ -521,32 +603,27 @@ public class CyRESTCommandSwagger extends AbstractResource {
 	 * @param parameter
 	 * @param clazz
 	 */
-	public static void setParameterTypeAndFormatFromClass(QueryParameter parameter, Class<?> clazz) {
+	public static Schema setParameterTypeAndFormatFromClass(Class<?> clazz) {
 		// FIXME This shouldn't be producing hard-coded strings here, but instead should
 		// access some Swagger or JSON constant.
 		// These were extracted from the Swagger Specification
 		// (http://swagger.io/specification/)
-		if (int.class.equals(clazz)) {
-			parameter.setType("integer");
-			parameter.setFormat("int32");
-		} else if (long.class.equals(clazz)) {
-			parameter.setType("integer");
-			parameter.setFormat("int64");
-		} else if (float.class.equals(clazz)) {
-			parameter.setType("number");
-			parameter.setFormat("int32");
-		} else if (double.class.equals(clazz)) {
-			parameter.setType("number");
-			parameter.setFormat("int64");
+		if (int.class.equals(clazz) || Integer.class.equals(clazz)) {
+			return new IntegerSchema().type("integer").format("int32");
+		} else if (long.class.equals(clazz) || Long.class.equals(clazz)) {
+			return new IntegerSchema().type("integer").format("int32");
+		} else if (float.class.equals(clazz) || Float.class.equals(clazz)) {
+			return new NumberSchema().type("number").format("float");
+		} else if (double.class.equals(clazz) || Double.class.equals(clazz)) {
+			return new NumberSchema().type("number").format("double");
 		} else if (String.class.equals(clazz)) {
-			parameter.setType("string");
-		} else if (byte.class.equals(clazz)) {
-			parameter.setType("string");
-			parameter.setFormat("byte");
-		} else if (boolean.class.equals(clazz)) {
-			parameter.setType("boolean");
+			return new StringSchema().type("string");
+		} else if (byte.class.equals(clazz) || Byte.class.equals(clazz)) {
+			return new ByteArraySchema().type("byte");
+		} else if (boolean.class.equals(clazz) || Boolean.class.equals(clazz)) {
+			return new BooleanSchema().type("boolean");
 		} else {
-			parameter.setType("string");
+			return new StringSchema().type("string");
 		}
 	}
 }

@@ -6,20 +6,21 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import javax.inject.Singleton;
-import javax.validation.constraints.NotNull;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
 
-import javax.ws.rs.core.Context;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.MultivaluedMap;
-import javax.ws.rs.core.Response;
-import javax.ws.rs.core.UriInfo;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.MultivaluedMap;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.UriInfo;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.ci.CIErrorFactory;
 import org.cytoscape.ci.CIExceptionFactory;
@@ -32,21 +33,31 @@ import org.cytoscape.rest.internal.CyRESTConstants;
 import org.cytoscape.rest.internal.commands.handlers.MessageHandler;
 import org.cytoscape.rest.internal.commands.handlers.TextHTMLHandler;
 import org.cytoscape.rest.internal.commands.handlers.TextPlainHandler;
+import org.cytoscape.rest.internal.resource.AbstractResource;
 import org.cytoscape.rest.internal.resource.CyRESTSwagger;
-import org.cytoscape.rest.internal.task.LogLocation;
+import org.cytoscape.rest.internal.task.ResourceManager;
 import org.cytoscape.work.SynchronousTaskManager;
+
+import org.osgi.service.component.annotations.Component;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonSyntaxException;
-import com.google.inject.Inject;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonGenerator;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiOperation;
-
-import io.swagger.annotations.ApiParam;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 
@@ -54,50 +65,71 @@ import io.swagger.annotations.ApiParam;
  * 
  *
  */
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.COMMANDS_TAG})
-@Singleton
+@Component(service = CommandResource.class, property = { "osgi.jaxrs.resource=true" })
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.COMMANDS_TAG)
 @Path("/v1/commands")
-public class CommandResource
+public class CommandResource extends AbstractResource
 {
+	private static final String RESOURCE_URN = "commands";
+
+	@Override
+	public String getResourceURI() {
+		return RESOURCE_URN;
+	}
+
 	private static final Logger logger = LoggerFactory.getLogger(CommandResource.class);
 	
-	public final class CommandWebApplicationException extends javax.ws.rs.WebApplicationException {
+	@Override
+	public Logger getResourceLogger() {
+		return logger;
+	}
+	
+	public final class CommandWebApplicationException extends jakarta.ws.rs.WebApplicationException {
 		public CommandWebApplicationException(int status) {
 			super(status);
 		}
 	}
 	
-	@Inject
-	@LogLocation
 	protected URI logLocation;
 
-	@Inject
-	@NotNull
+	@Reference
 	private AvailableCommands available;
 
-	@Inject
-	@NotNull
+	@Reference
 	private CommandExecutorTaskFactory ceTaskFactory;
 
-	@Inject
-	@NotNull
+	@Reference
 	private SynchronousTaskManager<Object> taskManager;
 
-	@Inject
+	//@Reference
 	protected CIResponseFactory ciResponseFactory;
 	
-	@Inject
+	//@Reference
 	protected CIErrorFactory ciErrorFactory;
 	
-	@Inject
+	//@Reference
 	protected CIExceptionFactory ciExceptionFactory;
 	
 	public static final String JSON_COMMAND_RESOURCE_URI = "handle-json-command";
-	
+
+	public CommandResource() {
+		super();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+
+		// We need to initialize these explicitly
+		ciResponseFactory = manager.getService(CIResponseFactory.class);
+		ciErrorFactory = manager.getService(CIErrorFactory.class);
+		ciExceptionFactory = manager.getService(CIExceptionFactory.class);
+	}
+
 	@GET
 	@Produces(MediaType.TEXT_PLAIN)
-	@ApiOperation(value="List all available command namespaces",
-	notes="Method handling HTTP GET requests to enumerate all namespaces. The"
+	@Operation(summary="List all available command namespaces",
+	description="Method handling HTTP GET requests to enumerate all namespaces. The"
 			+ " returned list will be sent to the client as \"text/plain\" media type.")
 	public String enumerateNamespaces() {
 		final MessageHandler handler = new TextPlainHandler();
@@ -113,8 +145,8 @@ public class CommandResource
 
 	@GET
 	@Produces(MediaType.TEXT_HTML)
-	@ApiOperation(value="List all available command namespaces",
-	notes="Method handling HTTP GET requests to enumerate all namespaces. The"
+	@Operation(summary="List all available command namespaces",
+	description="Method handling HTTP GET requests to enumerate all namespaces. The"
 			+ " returned list will be sent to the client as \"text/html\" media type.")
 	public String enumerateNamespacesHtml() {
 		final MessageHandler handler = new TextHTMLHandler();
@@ -138,8 +170,8 @@ public class CommandResource
 	@GET
 	@Path("/{namespace}")
 	@Produces(MediaType.TEXT_PLAIN)
-	@ApiOperation(value="List all available commands in a namespace",
-	notes="Method to enumerate all commands for a given namespace. The"
+	@Operation(summary="List all available commands in a namespace",
+	description="Method to enumerate all commands for a given namespace. The"
 			+ " returned list will be sent to the client as \"text/plain\" media type.")
 	public String enumerateCommands(@PathParam("namespace") String namespace) {
 		final MessageHandler handler = new TextPlainHandler();
@@ -165,8 +197,8 @@ public class CommandResource
 	@GET
 	@Path("/{namespace}")
 	@Produces(MediaType.TEXT_HTML)
-	@ApiOperation(value="List all available commands in a namespace",
-	notes="Method to enumerate all commands for a given namespace. The"
+	@Operation(summary="List all available commands in a namespace",
+	description="Method to enumerate all commands for a given namespace. The"
 			+ " returned list will be sent to the client as \"text/html\" media type.")
 	public String enumerateHTMLCommands(@PathParam("namespace") String namespace) {
 		final MessageHandler handler = new TextHTMLHandler();
@@ -186,13 +218,13 @@ public class CommandResource
 	@GET
 	@Path("/{namespace}/{command}")
 	@Produces(MediaType.TEXT_PLAIN)
-	@ApiOperation(value="Execute a command or list its arguments",
-	notes="Method to enumerate all arguments for a given namespace and command or execute a namespace and "
+	@Operation(summary="Execute a command or list its arguments",
+	description="Method to enumerate all arguments for a given namespace and command or execute a namespace and "
 			+ "command if query strings are provided.\n\nReturns a list of arguments as text/plain or the "
 			+ "results of executing the command.")
 	public String handleCommand(
-			@ApiParam(value="Command Namespace") @PathParam("namespace") String namespace,
-			@ApiParam(value="Command Name") @PathParam("command") String command, 
+			@Parameter(description="Command Namespace") @PathParam("namespace") String namespace,
+			@Parameter(description="Command Name") @PathParam("command") String command, 
 			@Context UriInfo uriInfo) {
 
 
@@ -217,8 +249,8 @@ public class CommandResource
 	@GET
 	@Path("/{namespace}/{command}") 
 	@Produces(MediaType.TEXT_HTML)
-	@ApiOperation(value="Execute a command or list its arguments",
-	notes="Method to enumerate all arguments for a given namespace and command or execute a namespace and "
+	@Operation(summary="Execute a command or list its arguments",
+	description="Method to enumerate all arguments for a given namespace and command or execute a namespace and "
 			+ "command if query strings are provided."
 			+ "\n\n###No Query String Execution"
 			+ "\n\n```\n/v1/commands/edge/list\n```"
@@ -237,8 +269,8 @@ public class CommandResource
 			+ "\n\nCan be also accessed via a GET request with the same parameters passed in the path: "
 			+ "\n\n```\n/v1/commands/edge/list?network=%22current%22\n```")
 	public String handleHTMLCommand(
-			@ApiParam(value="Command Namespace") @PathParam("namespace") String namespace,
-			@ApiParam(value="Command Name") @PathParam("command") String command, 
+			@Parameter(description="Command Namespace") @PathParam("namespace") String namespace,
+			@Parameter(description="Command Name") @PathParam("command") String command, 
 			@Context UriInfo uriInfo) {
 		final MessageHandler handler = new TextHTMLHandler();
 		final MultivaluedMap<String, String> queryParameters = uriInfo.getQueryParameters(true);
@@ -251,7 +283,7 @@ public class CommandResource
 	@Path("/{namespace}/{command}") 
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Execute Command with JSON output", hidden=true)
+	@Operation(summary="Execute Command with JSON output", hidden=true)
 	public Response handleJSONCommand(@PathParam("namespace") String namespace,
 			@PathParam("command") String command, Map<String, Object> queryParameters) {
 		final MessageHandler handler = new TextPlainHandler();
@@ -259,7 +291,7 @@ public class CommandResource
 
 		/*
 		for (String key : queryParameters.keySet()) {
-			System.out.println("Parameter: " + key + " " + queryParameters.get(key));
+			logger.debug("Parameter: {} {}", key, queryParameters.get(key));
 		}*/
 
 		JSONResultTaskObserver jsonTaskObserver = new JSONResultTaskObserver(handler, ciErrorFactory, logger);
@@ -290,7 +322,7 @@ public class CommandResource
 	private final String handleCommand(final String namespace, final String command,
 			final MultivaluedMap<String, String> queryParameters,
 			final MessageHandler handler
-			) throws javax.ws.rs.WebApplicationException {
+			) throws jakarta.ws.rs.WebApplicationException {
 
 		final List<String> args = available.getArguments(namespace, command);
 
@@ -312,7 +344,7 @@ public class CommandResource
 			final String namespace, final String command,
 			final MultivaluedMap<String, String> args,
 			final MessageHandler handler
-			) throws javax.ws.rs.WebApplicationException {
+			) throws jakarta.ws.rs.WebApplicationException {
 
 		final List<String> commands = available.getCommands(namespace);
 		if (commands == null || commands.size() == 0) {
@@ -357,7 +389,7 @@ public class CommandResource
 			final String namespace, final String command,
 			final Map<String, Object> args,
 			final MessageHandler handler,
-			CommandResourceTaskObserver taskObserver) throws javax.ws.rs.WebApplicationException {
+			CommandResourceTaskObserver taskObserver) throws jakarta.ws.rs.WebApplicationException {
 
 		taskManager.execute(ceTaskFactory.createTaskIterator(namespace,
 				command, args, taskObserver), taskObserver);
@@ -391,15 +423,17 @@ public class CommandResource
 		final String NO_DATA_RESPONSE = "{\n \"data\": {},\n \"errors\":";
 		
 		StringBuilder jsonResultBuilder = new StringBuilder();
-		Gson gson = new Gson();
+
+		final ObjectMapper objMapper = new ObjectMapper();
+		JsonNode rootNode = null;
 
 		boolean jsonValid;
 		try {
 			for (String jsonResultString : jsonResultStrings) {
-				gson.fromJson(jsonResultString, Object.class);
+				rootNode = objMapper.readValue(jsonResultString, JsonNode.class);
 			}
 			jsonValid = true;
-		} catch (JsonSyntaxException e) {
+		} catch (Exception e) {
 			jsonValid = false;
 			logger.error(e.getMessage(), e);
 			
@@ -438,7 +472,11 @@ public class CommandResource
 			jsonResultBuilder.append(NO_DATA_RESPONSE);
 		}
 		if (!errors.isEmpty()){
-			jsonResultBuilder.append(gson.toJson(errors));
+			try {
+				jsonResultBuilder.append(objMapper.writeValueAsString(errors));
+			} catch (Exception e) {
+				jsonResultBuilder.append(errors.toString()); // Best attempt
+			}
 		} else {
 			jsonResultBuilder.append("[]");
 		}
@@ -447,7 +485,7 @@ public class CommandResource
 	}
 
 	@SuppressWarnings("serial")
-	public class CustomNotFoundException extends javax.ws.rs.WebApplicationException {
+	public class CustomNotFoundException extends jakarta.ws.rs.WebApplicationException {
 		public CustomNotFoundException() {
 			super(404);
 		}

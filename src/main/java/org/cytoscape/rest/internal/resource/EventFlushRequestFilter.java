@@ -1,13 +1,15 @@
 package org.cytoscape.rest.internal.resource;
 
 import java.io.IOException;
-import javax.ws.rs.container.ContainerRequestContext;
-import javax.ws.rs.container.ContainerRequestFilter;
-import javax.ws.rs.ext.Provider;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.container.ContainerRequestFilter;
+import jakarta.ws.rs.ext.Provider;
+
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.event.CyEventHelper;
-
-import com.google.inject.Inject;
 
 /**
  * This filter flushes payload events from Cytoscape's event model, forcing all events to be applied before returning.
@@ -17,14 +19,15 @@ import com.google.inject.Inject;
  * @author David Otasek
  *
  */
+@Component(immediate=true)
 @Provider
 public class EventFlushRequestFilter implements ContainerRequestFilter {
 
-	@Inject
+	@Reference
 	protected CyEventHelper cyEventHelper;
 
 	@Override
-	public void filter(ContainerRequestContext requestContext) throws IOException {
+	public void filter(ContainerRequestContext request) throws IOException {
 		cyEventHelper.flushPayloadEvents();
 	}
 }

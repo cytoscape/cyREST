@@ -1,14 +1,16 @@
 package org.cytoscape.rest.internal.resource;
 
 import java.io.IOException;
-import javax.ws.rs.container.ContainerRequestContext;
-import javax.ws.rs.container.ContainerResponseContext;
-import javax.ws.rs.container.ContainerResponseFilter;
-import javax.ws.rs.ext.Provider;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.container.ContainerResponseContext;
+import jakarta.ws.rs.container.ContainerResponseFilter;
+import jakarta.ws.rs.ext.Provider;
+
+import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.event.CyEventHelper;
-
-import com.google.inject.Inject;
 
 
 /**
@@ -20,9 +22,10 @@ import com.google.inject.Inject;
  *
  */
 @Provider
+@Component(immediate=true)
 public class EventFlushResponseFilter implements ContainerResponseFilter {
 
-	@Inject
+	@Reference
 	protected CyEventHelper cyEventHelper;
 
 	@Override

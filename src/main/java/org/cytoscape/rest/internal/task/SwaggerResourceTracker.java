@@ -1,8 +1,8 @@
 package org.cytoscape.rest.internal.task;
 
-import javax.ws.rs.Path;
-import javax.ws.rs.core.Feature;
-import javax.ws.rs.ext.Provider;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.Feature;
+import jakarta.ws.rs.ext.Provider;
 
 import org.cytoscape.rest.internal.resource.CyRESTSwagger;
 import org.osgi.framework.BundleContext;
@@ -10,11 +10,12 @@ import org.osgi.framework.Filter;
 import org.osgi.framework.ServiceReference;
 import org.osgi.util.tracker.ServiceTracker;
 
-import io.swagger.annotations.Api;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 public class SwaggerResourceTracker extends ServiceTracker
 {
 	CyRESTSwagger swaggerResource;
+	ServiceReference swaggerReference;
 
 	private final BundleContext context;
 
@@ -22,12 +23,19 @@ public class SwaggerResourceTracker extends ServiceTracker
 		super( context, filter, null );
 		this.context = context;
 		this.swaggerResource = swaggerResource;
+		swaggerReference = context.getServiceReference(CyRESTSwagger.class);
 	}
 
 	@Override
 	public Object addingService( ServiceReference reference ) {
+		if (reference == swaggerReference)
+			return null;
+
 		Object service = context.getService( reference );
+		if (service == null)
+			return null;
 		return delegateAddService( reference, service );
+
 	}
 
 	private Object delegateAddService( ServiceReference reference, Object service ) {
@@ -71,7 +79,7 @@ public class SwaggerResourceTracker extends ServiceTracker
 
 	private boolean isRegisterableAnnotationPresent( Class<?> type ) 
 	{
-		return (type.isAnnotationPresent( Path.class ) || type.isAnnotationPresent( Provider.class )) && type.isAnnotationPresent(Api.class);
+		return (type.isAnnotationPresent( Path.class ) || type.isAnnotationPresent( Provider.class )) && type.isAnnotationPresent(Tag.class);
 	}
 
 }

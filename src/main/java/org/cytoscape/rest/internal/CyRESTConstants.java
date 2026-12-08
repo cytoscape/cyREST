@@ -3,13 +3,13 @@ package org.cytoscape.rest.internal;
 import org.cytoscape.rest.internal.commands.resources.CommandResource;
 import org.cytoscape.rest.internal.resource.AlgorithmicResource;
 import org.cytoscape.rest.internal.resource.AppsResource;
-import org.cytoscape.rest.internal.resource.CIResponseFilter;
+// import org.cytoscape.rest.internal.resource.CIResponseFilter;
 import org.cytoscape.rest.internal.resource.CORSFilter;
 import org.cytoscape.rest.internal.resource.CollectionResource;
-import org.cytoscape.rest.internal.resource.CyExceptionMapper;
+// import org.cytoscape.rest.internal.resource.CyExceptionMapper;
 import org.cytoscape.rest.internal.resource.CyRESTCommandSwagger;
-import org.cytoscape.rest.internal.resource.EventFlushRequestFilter;
-import org.cytoscape.rest.internal.resource.EventFlushResponseFilter;
+// import org.cytoscape.rest.internal.resource.EventFlushRequestFilter;
+// import org.cytoscape.rest.internal.resource.EventFlushResponseFilter;
 import org.cytoscape.rest.internal.resource.GlobalTableResource;
 import org.cytoscape.rest.internal.resource.GroupResource;
 import org.cytoscape.rest.internal.resource.MiscResource;
@@ -54,17 +54,17 @@ public class CyRESTConstants {
 			CORSFilter.class,
 			
 			//For CI
-			CIResponseFilter.class,
+			// CIResponseFilter.class,
 			
 			//These filters ensure CyREST is in sync with Cytoscape events.
-			EventFlushRequestFilter.class,
-			EventFlushResponseFilter.class,
+			// EventFlushRequestFilter.class,
+			// EventFlushResponseFilter.class,
 			
 			//For Error Handling
-			CyExceptionMapper.class
+			// CyExceptionMapper.class
 	};
 	
-	public final static String CYTOSCAPE_API_VERSION = "3.10.0";
+	public final static String CYTOSCAPE_API_VERSION = "3.11.0";
 	public final static String ANY_SERVICE_FILTER = "(&(objectClass=*)(!(com.eclipsesource.jaxrs.publish=false)))";
 	
 	public final static String CY_REST_CI_ROOT = "urn:cytoscape:ci:cyrest-core:v1";

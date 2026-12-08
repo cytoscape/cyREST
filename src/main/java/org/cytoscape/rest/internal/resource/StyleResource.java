@@ -8,26 +8,27 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import javax.inject.Singleton;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.DELETE;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.PUT;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
-import javax.ws.rs.core.Response.Status;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.io.write.CyWriter;
 import org.cytoscape.io.write.VizmapWriterFactory;
-import org.cytoscape.rest.internal.CyActivator.WriterListener;
 import org.cytoscape.rest.internal.MappingFactoryManager;
 import org.cytoscape.rest.internal.datamapper.VisualStyleMapper;
 import org.cytoscape.rest.internal.model.CountModel;
@@ -43,6 +44,7 @@ import org.cytoscape.rest.internal.model.VisualStyleModel;
 import org.cytoscape.rest.internal.serializer.VisualStyleModule;
 import org.cytoscape.rest.internal.serializer.VisualStyleSerializer;
 import org.cytoscape.rest.internal.task.HeadlessTaskMonitor;
+import org.cytoscape.rest.internal.task.ResourceManager;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.model.DiscreteRange;
 import org.cytoscape.view.model.Range;
@@ -56,21 +58,25 @@ import org.cytoscape.work.TaskMonitor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.inject.Inject;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiImplicitParam;
-import io.swagger.annotations.ApiImplicitParams;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
-import io.swagger.annotations.Example;
-import io.swagger.annotations.ExampleProperty;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.VISUAL_STYLES_TAG})
-@Singleton
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.VISUAL_STYLES_TAG)
 @Path("/v1/styles")
 public class StyleResource extends AbstractResource {
 
@@ -101,25 +107,20 @@ public class StyleResource extends AbstractResource {
 	
 	private final VisualStyleSerializer styleSerializer = new VisualStyleSerializer();
 
-	@Inject
 	private WriterListener writerListener;
 
-	@Inject
-	private TaskMonitor tm;
-
-	@Inject
+	@Reference
 	private VisualStyleFactory vsFactory;
 
-	@Inject
 	private MappingFactoryManager factoryManager;
 	
-	@Inject
+	@Reference
 	private CyEventHelper cyEventHelper;
 	
 
-	private final ObjectMapper styleMapper;
-	private final VisualStyleMapper visualStyleMapper;
-	private final VisualStyleSerializer visualStyleSerializer;
+	private ObjectMapper styleMapper;
+	private VisualStyleMapper visualStyleMapper;
+	private VisualStyleSerializer visualStyleSerializer;
 
 	private static final String MAPPING_DESCRIPTION =  "The types of mapping available in Cytoscape are explained in depth [here](http://manual.cytoscape.org/en/stable/Styles.html#how-mappings-work). An example of the data format for each is included below. For additional details, such as what Visual Properties supported by each Mapping, click on the relevant JavaDoc API link.\n\n" +  ModelConstants.MAPPING_EXAMPLES;
 	
@@ -127,17 +128,44 @@ public class StyleResource extends AbstractResource {
 		super();
 		this.styleMapper = new ObjectMapper();
 		this.styleMapper.registerModule(new VisualStyleModule());
+		this.visualStyleMapper = new VisualStyleMapper();
+		this.visualStyleSerializer = new VisualStyleSerializer();
+		this.writerListener = new WriterListener();
+		this.factoryManager = new MappingFactoryManager();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+	}
+
+	/*
+	public void init(ResourceManager manager) {
+		this.styleMapper = new ObjectMapper();
+		this.styleMapper.registerModule(new VisualStyleModule());
 
 		this.visualStyleMapper = new VisualStyleMapper();
 		this.visualStyleSerializer = new VisualStyleSerializer();
+		this.vsFactory = manager.getService(VisualStyleFactory.class);
+		this.writerListener = new WriterListener();
+		this.factoryManager = new MappingFactoryManager();
+		this.vsFactory = manager.getService(VisualStyleFactory.class);
+		this.cyEventHelper = manager.getService(CyEventHelper.class);
 	}
+	*/
 
 	@GET
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get list of Visual Style names", 
-		notes="Returns a list of all the Visual Style names in the current session.", 
-		response=String.class, 
-		responseContainer="List")
+	@Operation(summary="Get list of Visual Style names", 
+		description="Returns a list of all the Visual Style names in the current session.") 
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", description = "An array of visual style names", 
+		             content = { 
+										@Content( array = @ArraySchema(
+										    schema = @Schema(implementation = String.class)))
+								 }) 
+			}
+	)
 	public String getStyleNames() {
 		final Collection<VisualStyle> styles = vmm.getAllVisualStyles();
 		final List<String> styleNames = new ArrayList<String>();
@@ -160,9 +188,15 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/count")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Get number of Visual Styles",
-		notes = "Returns the number of Visual Styles available in the current session",
-		response = CountModel.class)
+	@Operation(summary = "Get number of Visual Styles",
+		         description = "Returns the number of Visual Styles available in the current session")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", description = "An array of visual style names", 
+		             content = { 
+										@Content( schema = @Schema(implementation = CountModel.class))
+								 }) 
+			}
+	)
 	public CountModel getStyleCount() {
 		return new CountModel((long)vmm.getAllVisualStyles().size());
 	}
@@ -170,18 +204,18 @@ public class StyleResource extends AbstractResource {
 	@DELETE
 	@Path("/{name}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Delete a Visual Style",
-			notes="Deletes the Visual Style specified by the `name` parameter.")
+	@Operation(summary="Delete a Visual Style",
+			description="Deletes the Visual Style specified by the `name` parameter.")
 	public Response deleteStyle(
-			@ApiParam(value="Visual Style Name")@PathParam("name") String name) {
+			@Parameter(description="Visual Style Name")@PathParam("name") String name) {
 		vmm.removeVisualStyle(getStyleByName(name));
 		return Response.ok().build();
 	}
 	
 	@DELETE
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Delete all Visual Styles", 
-		notes="Deletes all vision styles except for default style")
+	@Operation(summary="Delete all Visual Styles", 
+		description="Deletes all vision styles except for default style")
 	public Response deleteAllStyles() {
 		Set<VisualStyle> styles = vmm.getAllVisualStyles();
 		Set<VisualStyle> toBeDeleted = new HashSet<VisualStyle>();
@@ -198,11 +232,11 @@ public class StyleResource extends AbstractResource {
 	@DELETE
 	@Path("/{name}/mappings/{vpName}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Delete a Visual Mapping from a Visual Style",
-			notes="Deletes the Visual Property mapping specified by the `vpName` and `name` parameters.")
+	@Operation(summary="Delete a Visual Mapping from a Visual Style",
+			description="Deletes the Visual Property mapping specified by the `vpName` and `name` parameters.")
 	public Response deleteMapping(
-			@ApiParam(value="Name of the Visual Style containing the Visual Mapping", example="default") @PathParam("name") String name, 
-			@ApiParam(value="Name of the Visual Property that the Visual Mapping controls", example="NODE_SIZE") @PathParam("vpName") String vpName) {
+			@Parameter(description="Name of the Visual Style containing the Visual Mapping", example="default") @PathParam("name") String name, 
+			@Parameter(description="Name of the Visual Property that the Visual Mapping controls", example="NODE_SIZE") @PathParam("vpName") String vpName) {
 		final VisualStyle style = getStyleByName(name);
 		final VisualProperty<?> vp = getVisualProperty(vpName);
 		if(vp == null) {
@@ -230,44 +264,56 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}/defaults")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all default values for the Visual Style", 
-		notes="Returns a list of all the default values for the Visual Style specified by the `name` parameter.",
-		response=VisualStyleDefaultsModel.class)
+	@Operation(summary="Get all default values for the Visual Style", 
+		description="Returns a list of all the default values for the Visual Style specified by the `name` parameter.")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style Default", 
+									 content = { @Content(schema=@Schema(implementation=VisualStyleDefaultsModel.class)) } )
+	})
 	public String getDefaults(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name) {
 		return serializeDefaultValues(name);
 	}
 
 	@GET
 	@Path("/{name}/defaults/{vp}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get a default value for the Visual Property",
-			notes="Returns the default value for the Visual Property specified by the `name` and `vp` parameters.\n\n"
-					+ ModelConstants.VISUAL_PROPERTIES_REFERENCES +"\n\n",
-			response=VisualPropertyValueModel.class)
+	@Operation(summary="Get a default value for the Visual Property",
+			description="Returns the default value for the Visual Property specified by the `name` and `vp` parameters.\n\n"
+					+ ModelConstants.VISUAL_PROPERTIES_REFERENCES +"\n\n")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style Property Value", 
+									 content = { @Content(schema=@Schema(implementation=VisualPropertyValueModel.class)) } )
+	})
 	public String getDefaultValue(
-			@ApiParam(value="Name of the Visual Style containing the Visual Property") @PathParam("name") String name, 
-			@ApiParam(value="Name of the Visual Property") @PathParam("vp") String vp) {
+			@Parameter(description="Name of the Visual Style containing the Visual Property") @PathParam("name") String name, 
+			@Parameter(description="Name of the Visual Property") @PathParam("vp") String vp) {
 		return serializeDefaultValue(name, vp);
 	}
 
 	@GET
 	@Path("/visualproperties/{vp}/values")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all available values for a Visual Property",
-			notes="Returns a list of all available values for the Visual Property specified by the `vp` parameter.\n\nThis method is only for Visual Properties with a Discrete Range, such as NODE_SHAPE or EDGE_LINE_TYPE.\n\n"
-				+ ModelConstants.VISUAL_PROPERTIES_REFERENCES +"\n\n",
-			response=VisualPropertyValuesModel.class)
+	@Operation(summary="Get all available values for a Visual Property",
+			description="Returns a list of all available values for the Visual Property specified by the `vp` parameter.\n\nThis method is only for Visual Properties with a Discrete Range, such as NODE_SHAPE or EDGE_LINE_TYPE.\n\n"
+				+ ModelConstants.VISUAL_PROPERTIES_REFERENCES +"\n\n")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style Property Value", 
+									 content = { @Content(schema=@Schema(implementation=VisualPropertyValueModel.class)) } )
+	})
 	public String getRangeValues(
-			@ApiParam(value="ID of the Visual Property", example="NODE_SHAPE") @PathParam("vp") String vp) {
+			@Parameter(description="ID of the Visual Property", example="NODE_SHAPE") @PathParam("vp") String vp) {
 		return serializeRangeValue(vp);
 	}
 
 	@GET
 	@Path("/visualproperties")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all available Visual Properties", 
-		notes="Get all available Visual Properties.\n\n"
+	@Operation(summary="Get all available Visual Properties", 
+		description="Get all available Visual Properties.\n\n"
 			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
 	public Collection<VisualPropertyModel> getVisualProperties() {
 		Set<VisualProperty<?>> vps = getAllVisualProperties();	
@@ -277,11 +323,15 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/visualproperties/{visualProperty}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get a Visual Property", notes="Return the Visual Property specified by the `visualProperty` parameter.\n\n"
-			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES, 
-		response=VisualPropertyModel.class)
+	@Operation(summary="Get a Visual Property", description="Return the Visual Property specified by the `visualProperty` parameter.\n\n"
+			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style Property", 
+									 content = { @Content(schema=@Schema(implementation=VisualPropertyModel.class)) } )
+	})
 	public String getSingleVisualProperty(
-			@ApiParam(value="ID of the Visual Property", example="NODE_SHAPE") @PathParam("visualProperty") String visualProperty) {
+			@Parameter(description="ID of the Visual Property", example="NODE_SHAPE") @PathParam("visualProperty") String visualProperty) {
 		final VisualProperty<?> vp = getVisualProperty(visualProperty);
 		try {
 			return styleSerializer.serializeVisualProperty(vp);
@@ -298,12 +348,18 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}/mappings")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all Visual Mappings for the Visual Style",
-	notes="Returns a list of all Visual Mappings used in the Visual Style specified by the `name` parameter.\n\n" + MAPPING_DESCRIPTION +"\n" 
-			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES
-	, response=VisualStyleMappingModel.class, responseContainer="List")
+	@Operation(summary="Get all Visual Mappings for the Visual Style",
+	description="Returns a list of all Visual Mappings used in the Visual Style specified by the `name` parameter.\n\n" + MAPPING_DESCRIPTION +"\n" 
+			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", description = "List of visual mappings",
+		             content = { 
+										@Content( array = @ArraySchema(
+										    schema = @Schema(implementation = VisualStyleMappingModel.class)))
+								 })
+	})
 	public String getMappings(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name) {
 		final VisualStyle style = getStyleByName(name);
 		final Collection<VisualMappingFunction<?, ?>> mappings = style.getAllVisualMappingFunctions();
 		if(mappings.isEmpty()) {
@@ -334,13 +390,17 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}/mappings/{vp}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get a Visual Mapping associated with the Visual Property",
-	notes="Returns the Visual Mapping assigned to the Visual Property specified by the `name` and `vp` parameters.\n\n" + MAPPING_DESCRIPTION +"\n"
-			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES, 
-			response=VisualStyleMappingModel.class)
+	@Operation(summary="Get a Visual Mapping associated with the Visual Property",
+	description="Returns the Visual Mapping assigned to the Visual Property specified by the `name` and `vp` parameters.\n\n" + MAPPING_DESCRIPTION +"\n"
+			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style Property Value", 
+									 content = { @Content(schema=@Schema(implementation=VisualStyleMappingModel.class)) } )
+	})
 	public String getMapping(
-			@ApiParam(value="Name of the Visual Style containing the Visual Property mapping") @PathParam("name") String name, 
-			@ApiParam(value="Name of the Visual Property that the Visual Mapping controls") @PathParam("vp") String vp) {
+			@Parameter(description="Name of the Visual Style containing the Visual Property mapping") @PathParam("name") String name, 
+			@Parameter(description="Name of the Visual Property that the Visual Mapping controls") @PathParam("vp") String vp) {
 		final VisualStyle style = getStyleByName(name);
 		final VisualMappingFunction<?, ?> mapping = getMappingFunction(vp, style);
 		
@@ -471,16 +531,14 @@ public class StyleResource extends AbstractResource {
 	@Path("/{name}/defaults")
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Update the default values for Visual Properties",
-			notes="Updates the default values for the Visual Properties in the Visual Style specified by the `name` parameter.\n\n"
+	@Operation(summary="Update the default values for Visual Properties",
+			description="Updates the default values for the Visual Properties in the Visual Style specified by the `name` parameter.\n\n"
 				+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="A list of Visual Property values to update.", 
-				dataType="[Lorg.cytoscape.rest.internal.model.VisualPropertyValueModel;", paramType="body", required=true)
-			)
+	@RequestBody(description="A list of Visual Property values to update.", 
+	             content=@Content(schema=@Schema(implementation=VisualPropertyValueModel.class, requiredMode=Schema.RequiredMode.REQUIRED)))
 	public Response updateDefaults(
-			@ApiParam(value="Name of the Visual Style")@PathParam("name") String name, 
-			@ApiParam(hidden=true) InputStream is) {
+			@Parameter(description="Name of the Visual Style")@PathParam("name") String name, 
+			@Parameter(hidden=true) InputStream is) {
 			
 		final VisualStyle style = getStyleByName(name);
 		final ObjectMapper objMapper = new ObjectMapper();
@@ -519,10 +577,10 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}.json")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get a Visual Style in Cytoscape.js CSS format.",
-			notes="Visual Style in [Cytoscape.js CSS](http://js.cytoscape.org/#style) format.")
+	@Operation(summary="Get a Visual Style in Cytoscape.js CSS format.",
+			description="Visual Style in [Cytoscape.js CSS](http://js.cytoscape.org/#style) format.")
 	public String getStyle(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name) {
 		if(networkViewManager.getNetworkViewSet().isEmpty()) {
 			//throw getError("You need at least one view object to use this feature."
 			//		, new IllegalStateException(), Response.Status.INTERNAL_SERVER_ERROR);
@@ -556,12 +614,15 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get a Visual Style with full details",
-			notes="Returns the Visual Style specified by the `name` parameter.",
-			response=VisualStyleModel.class
-			)
+	@Operation(summary="Get a Visual Style with full details",
+			description="Returns the Visual Style specified by the `name` parameter.")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Visual Style", 
+									 content = { @Content(schema=@Schema(implementation=VisualStyleModel.class)) } )
+	})
 	public String getStyleFull(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name) {
 		final VisualStyle style = getStyleByName(name);
 		try {
 			return styleSerializer.serializeStyle(getLexicon(NO_VISUAL_LEXICON_ERROR).getAllVisualProperties(), style);
@@ -578,13 +639,16 @@ public class StyleResource extends AbstractResource {
 	@POST
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Create a new Visual Style from JSON.", 
-		notes="Creates a new Visual Style using the message body.\n\nReturns the title of the new Visual Style. If the title of the Visual Style already existed in the session, a new one will be automatically generated and returned.",
-		response=TitleModel.class)
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="The details of the new Visual Style to be created.", dataType="org.cytoscape.rest.internal.model.VisualStyleModel", paramType="body", required=true)
-			)
-	public Response createStyle(@ApiParam(hidden=true)InputStream is) {
+	@Operation(summary="Create a new Visual Style from JSON.", 
+		description="Creates a new Visual Style using the message body.\n\nReturns the title of the new Visual Style. If the title of the Visual Style already existed in the session, a new one will be automatically generated and returned.")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", 
+			             description = "Title of the new visual property", 
+									 content = { @Content(schema=@Schema(implementation=TitleModel.class)) } )
+	})
+	@RequestBody(description="The details of the new Visual Style to be created.", 
+	             content=@Content(schema=@Schema(implementation=VisualStyleModel.class, requiredMode=Schema.RequiredMode.REQUIRED)))
+	public Response createStyle(@Parameter(hidden=true)InputStream is) {
 		final ObjectMapper objMapper = new ObjectMapper();
 		JsonNode rootNode;
 		try {
@@ -611,42 +675,40 @@ public class StyleResource extends AbstractResource {
 	@Path("/{name}/mappings")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Add a new Visual Mapping", notes="Create a new Visual Mapping function and add it to the Visual Style specified by the `name` parameter. Existing mappings in the Visual Style will be overidden by the new mappings created.\n\n"
+	@Operation(summary="Add a new Visual Mapping", description="Create a new Visual Mapping function and add it to the Visual Style specified by the `name` parameter. Existing mappings in the Visual Style will be overidden by the new mappings created.\n\n"
 			+ MAPPING_DESCRIPTION + "\n"
 			+ ModelConstants.VISUAL_PROPERTIES_REFERENCES
 			)
-	@ApiImplicitParams(
-		@ApiImplicitParam(value="A list of new mappings.", dataType="[Lorg.cytoscape.rest.internal.model.VisualStyleMappingModel;", 
-		paramType="body", 
-		required=true, 
-		examples = //The following is for some reason not included in the generated swagger. This needs repair.
-			@Example(value = {
-					@ExampleProperty(mediaType="default", value="[{\n" + 
-							"      \"mappingType\": \"continuous\",\n" + 
-							"      \"mappingColumn\": \"degree.layout\",\n" + 
-							"      \"mappingColumnType\": \"Integer\",\n" + 
-							"      \"visualProperty\": \"NODE_SIZE\",\n" + 
-							"      \"points\": [\n" + 
-							"        {\n" + 
-							"          \"value\": 1,\n" + 
-							"          \"lesser\": \"1.0\",\n" + 
-							"          \"equal\": \"40.0\",\n" + 
-							"          \"greater\": \"40.0\"\n" + 
-							"        },\n" + 
-							"        {\n" + 
-							"          \"value\": 18,\n" + 
-							"          \"lesser\": \"150.0\",\n" + 
-							"          \"equal\": \"150.0\",\n" + 
-							"          \"greater\": \"1.0\"\n" + 
-							"        }\n" + 
-							"      ]\n" + 
-							"    }")}
+	@RequestBody(description="A list of new mappings.",
+	             content=@Content(schema=@Schema(implementation=VisualStyleMappingModel.class, 
+										 requiredMode=Schema.RequiredMode.REQUIRED),
+		                 examples = { //The following is for some reason not included in the generated swagger. This needs repair.
+																	@ExampleObject(name="visual style mapping", value="[{\n" + 
+																			"      \"mappingType\": \"continuous\",\n" + 
+																			"      \"mappingColumn\": \"degree.layout\",\n" + 
+																			"      \"mappingColumnType\": \"Integer\",\n" + 
+																			"      \"visualProperty\": \"NODE_SIZE\",\n" + 
+																			"      \"points\": [\n" + 
+																			"        {\n" + 
+																			"          \"value\": 1,\n" + 
+																			"          \"lesser\": \"1.0\",\n" + 
+																			"          \"equal\": \"40.0\",\n" + 
+																			"          \"greater\": \"40.0\"\n" + 
+																			"        },\n" + 
+																			"        {\n" + 
+																			"          \"value\": 18,\n" + 
+																			"          \"lesser\": \"150.0\",\n" + 
+																			"          \"equal\": \"150.0\",\n" + 
+																			"          \"greater\": \"1.0\"\n" + 
+																			"        }\n" + 
+																			"      ]\n" + 
+																			"    }")}
 			)
 		)
-	)
+
 	public Response createMappings(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name,
-			@ApiParam(hidden=true) InputStream is) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name,
+			@Parameter(hidden=true) InputStream is) {
 		final VisualStyle style = getStyleByName(name);
 		
 		cyEventHelper.silenceEventSource(style);
@@ -697,13 +759,13 @@ public class StyleResource extends AbstractResource {
 	@Path("/{name}")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Update name of a Visual Style", notes="Updates the name of the Visual Style specified by the `name` parameter.")
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="A new name for the Visual Style.", dataType="org.cytoscape.rest.internal.model.TitleModel", paramType="body", required=true)
-	)
+	@Operation(summary="Update name of a Visual Style", description="Updates the name of the Visual Style specified by the `name` parameter.")
+	@RequestBody(description="A new name for the Visual Style.", content=
+	             @Content(schema=@Schema(implementation=TitleModel.class, requiredMode=Schema.RequiredMode.REQUIRED)
+	))
 	public void updateStyleName(
-			@ApiParam(value="Original name of the Visual Style") @PathParam("name") String name,
-			@ApiParam(hidden=true) InputStream is) {
+			@Parameter(description="Original name of the Visual Style") @PathParam("name") String name,
+			@Parameter(hidden=true) InputStream is) {
 		final VisualStyle style = getStyleByName(name);
 		final ObjectMapper objMapper = new ObjectMapper();
 		JsonNode rootNode;
@@ -723,17 +785,16 @@ public class StyleResource extends AbstractResource {
 	@PUT
 	@Path("/{name}/mappings/{vp}")
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Update an existing Visual Mapping",
-			notes="Update the visual mapping specified by the `name` and `vp` parameters.\n\n"
+	@Operation(summary="Update an existing Visual Mapping",
+			description="Update the visual mapping specified by the `name` and `vp` parameters.\n\n"
 				+ MAPPING_DESCRIPTION + "\n"
 				+ ModelConstants.VISUAL_PROPERTIES_REFERENCES)
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="A list of new mappings.", dataType="[Lorg.cytoscape.rest.internal.model.VisualStyleMappingModel;", paramType="body", required=true)
-			)
+	@RequestBody(description="A list of new mappings.", required=true, content = 
+							 @Content(schema=@Schema(implementation=VisualStyleMappingModel.class)))
 	public Response updateMapping(
-			@ApiParam(value="Name of the Visual Style containing the Visual Mapping") @PathParam("name") String name,  
-			@ApiParam(value="Name of the Visual Property that the Visual Mapping controls") @PathParam("vp") String vp, 
-			@ApiParam(hidden=true) InputStream is) {
+			@Parameter(description="Name of the Visual Style containing the Visual Mapping") @PathParam("name") String name,  
+			@Parameter(description="Name of the Visual Property that the Visual Mapping controls") @PathParam("vp") String vp, 
+			@Parameter(hidden=true) InputStream is) {
 		final VisualStyle style = getStyleByName(name);
 		
 		cyEventHelper.silenceEventSource(style);
@@ -783,11 +844,17 @@ public class StyleResource extends AbstractResource {
 	@GET
 	@Path("/{name}/dependencies")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all Visual Property Dependency statuses",
-			notes="Returns the status of all the Visual Property Dependencies.",
-			response=VisualPropertyDependencyModel.class, responseContainer="List")
+	@Operation(summary="Get all Visual Property Dependency statuses",
+			description="Returns the status of all the Visual Property Dependencies.")
+	@ApiResponses(value = { 
+			@ApiResponse(responseCode = "200", description = "Status of all of the visual property dependencies", 
+		             content = { 
+										@Content( array = @ArraySchema(
+										    schema = @Schema(implementation = VisualPropertyDependencyModel.class)))
+								 })
+	})
 	public String getAllDependencies(
-			@ApiParam("Name of the Visual Style") @PathParam("name") String name) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name) {
 		final VisualStyle style = getStyleByName(name);
 		
 		final Set<VisualPropertyDependency<?>> dependencies = style.getAllVisualPropertyDependencies();
@@ -807,15 +874,14 @@ public class StyleResource extends AbstractResource {
 	@Path("/{name}/dependencies")
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Set Visual Property Dependencies",
-			notes="Sets the value of Visual Property dependencies to the values in the message body."
+	@Operation(summary="Set Visual Property Dependencies",
+			description="Sets the value of Visual Property dependencies to the values in the message body."
 	 )
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="A list of dependencies.", dataType="[Lorg.cytoscape.rest.internal.model.VisualPropertyDependencyModel;", paramType="body", required=true)
-	)
+	@RequestBody(description="A list of dependencies.", required=true, content = 
+							 @Content(schema=@Schema(implementation=VisualPropertyDependencyModel.class)))
 	public void updateDependencies(
-			@ApiParam(value="Name of the Visual Style") @PathParam("name") String name, 
-			@ApiParam(hidden=true) InputStream is) {
+			@Parameter(description="Name of the Visual Style") @PathParam("name") String name, 
+			@Parameter(hidden=true) InputStream is) {
 		final VisualStyle style = getStyleByName(name);
 		
 		final ObjectMapper objMapper = new ObjectMapper();
@@ -832,4 +898,47 @@ public class StyleResource extends AbstractResource {
 		}
 		this.visualStyleMapper.updateDependencies(style, rootNode);
 	}
+
+	protected final String getNames(final Collection<String> names) throws IOException {
+    final JsonFactory factory = new JsonFactory();
+
+    String result = null;
+    ByteArrayOutputStream stream = new ByteArrayOutputStream();
+    JsonGenerator generator = null;
+    generator = factory.createGenerator(stream);
+    generator.writeStartArray();
+
+    for (final String name : names) {
+      generator.writeString(name);
+    }
+
+    generator.writeEndArray();
+    generator.close();
+    result = stream.toString("UTF-8");
+    stream.close();
+    return result;
+  }
+
+	public class WriterListener {
+
+    private VizmapWriterFactory jsFactory;
+
+    @SuppressWarnings("rawtypes")
+    public void registerFactory(final VizmapWriterFactory factory, final Map props) {
+      if (factory != null && factory.getClass().getSimpleName().equals("CytoscapeJsVisualStyleWriterFactory")) {
+        this.jsFactory = factory;
+      }
+    }
+
+    @SuppressWarnings("rawtypes")
+    public void unregisterFactory(final VizmapWriterFactory factory, final Map props) {
+
+    }
+
+    public VizmapWriterFactory getFactory() {
+      return this.jsFactory;
+    }
+  }
+
+
 }

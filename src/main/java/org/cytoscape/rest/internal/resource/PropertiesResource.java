@@ -4,31 +4,38 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 
-import javax.inject.Singleton;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.DELETE;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.PUT;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
-import javax.ws.rs.core.Response.Status;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.ci.model.CIResponse;
 import org.cytoscape.rest.internal.model.CyPropertyModel;
 import org.cytoscape.rest.internal.model.CyPropertyValueModel;
 import org.cytoscape.rest.internal.task.CyPropertyListener;
+import org.cytoscape.rest.internal.task.ResourceManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.inject.Inject;
-
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * Resource to provide the status of installed Cytoscape apps. 
@@ -36,8 +43,7 @@ import io.swagger.annotations.ApiParam;
  * @servicetag Server status
  * 
  */
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.PROPERTIES_TAG})
-@Singleton
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.PROPERTIES_TAG)
 @Path("/v1/properties")
 public class PropertiesResource extends AbstractResource {
 	
@@ -60,16 +66,30 @@ public class PropertiesResource extends AbstractResource {
 	static final int PROPERTY_NOT_FOUND_ERROR = 3;
 	
 	static final int INVALID_PARAMETER_ERROR = 4;
-
 	
-	
-	@Inject
 	protected CyPropertyListener cyPropertyListener;
+
+	public PropertiesResource() {
+		super();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+		cyPropertyListener = new CyPropertyListener();
+	}
+
+	/*
+	public void init(ResourceManager manager) {
+		super.init(manager);
+		cyPropertyListener = new CyPropertyListener();
+	}
+	*/
 	
 	@GET
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="List available Cytoscape Property namespaces",
-	notes="Returns a list of available Cytoscape Property namespaces")
+	@Operation(summary="List available Cytoscape Property namespaces",
+	           description="Returns a list of available Cytoscape Property namespaces")
 	public CIResponse<List<String>> getPropertyNamespaceList() {
 		return ciResponseFactory.getCIResponse(cyPropertyListener.getPropertyNames());
 	}
@@ -96,9 +116,9 @@ public class PropertiesResource extends AbstractResource {
 	@GET
 	@Path("/{namespace}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Gets a list of Cytoscape Properties for a namespace",
-	notes="Returns the Cytoscape Properties in the namespace specified by the `namespace` parameter.")
-	public CIResponse<List<String>> getPropertyList(@ApiParam(value="Cytoscape Property namespace") @PathParam("namespace") String namespace)
+	@Operation(summary="Gets a list of Cytoscape Properties for a namespace",
+	description="Returns the Cytoscape Properties in the namespace specified by the `namespace` parameter.")
+	public CIResponse<List<String>> getPropertyList(@Parameter(description="Cytoscape Property namespace") @PathParam("namespace") String namespace)
 	{
 		Properties properties = getProperties(namespace);
 		List<String> output = new ArrayList<String>();
@@ -111,11 +131,14 @@ public class PropertiesResource extends AbstractResource {
 	@GET
 	@Path("/{namespace}/{propertyKey}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Gets a Cytoscape Property",
-	notes="Returns the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.",
-	response=CyPropertyModelResponse.class)
-	public Response getProperty(@ApiParam(value="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
-			@ApiParam(value="Key of the CyProperty") @PathParam("propertyKey") String propertyKey 
+	@Operation(summary="Gets a Cytoscape Property",
+	           description="Returns the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.",
+	           responses = {
+			          @ApiResponse(responseCode = "200", description = "CyProperty", 
+			                       content = { @Content(schema = @Schema(implementation=CyPropertyModelResponse.class))})
+	})
+	public Response getProperty(@Parameter(description="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
+			                        @Parameter(description="Key of the CyProperty") @PathParam("propertyKey") String propertyKey 
 			){
 		CyPropertyModel output = null;
 		Properties properties = getProperties(namespace);
@@ -138,11 +161,11 @@ public class PropertiesResource extends AbstractResource {
 	@Path("/{namespace}/{propertyKey}")
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Sets a Cytoscape Property",
-	notes="Sets the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.")
-	public CIResponse<Object> putProperty(@ApiParam(value="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
-			@ApiParam(value="Key of the CyProperty") @PathParam("propertyKey") String propertyKey,
-			@ApiParam(value="A CyProperty value") CyPropertyValueModel propertyValue
+	@Operation(summary="Sets a Cytoscape Property",
+	description="Sets the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.")
+	public CIResponse<Object> putProperty(@Parameter(description="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
+			                                  @Parameter(description="Key of the CyProperty") @PathParam("propertyKey") String propertyKey,
+			                                  @Parameter(description="A CyProperty value") CyPropertyValueModel propertyValue
 			){
 		Properties properties = getProperties(namespace);
 		if (properties.containsKey(propertyKey)) {
@@ -162,10 +185,10 @@ public class PropertiesResource extends AbstractResource {
 	@Path("/{namespace}/{propertyKey}")
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Deletes a Cytoscape Property",
-	notes="Deletes the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.")
-	public CIResponse<Object> deleteProperty(@ApiParam(value="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
-			@ApiParam(value="Key of the CyProperty") @PathParam("propertyKey") String propertyKey
+	@Operation(summary="Deletes a Cytoscape Property",
+	           description="Deletes the Cytoscape Property specified by the `namespace` and `propertyKey` parameters.")
+	public CIResponse<Object> deleteProperty(@Parameter(description="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
+			                                     @Parameter(description="Key of the CyProperty") @PathParam("propertyKey") String propertyKey
 			){
 		Properties properties = getProperties(namespace);
 		if (properties.containsKey(propertyKey)) {
@@ -185,10 +208,10 @@ public class PropertiesResource extends AbstractResource {
 	@Path("/{namespace}/")
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Creates a Cytoscape Property",
-	notes="Creates a Cytoscape Property in the namespace specified by the `namespace` parameter.")
-	public CIResponse<Object> postProperty(@ApiParam(value="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
-			@ApiParam(value="A CyProperty with a key and value") CyPropertyModel propertyValue
+	@Operation(summary="Creates a Cytoscape Property",
+	           description="Creates a Cytoscape Property in the namespace specified by the `namespace` parameter.")
+	public CIResponse<Object> postProperty(@Parameter(description="Cytoscape Property namespace") @PathParam("namespace") String namespace ,
+			                                   @Parameter(description="A CyProperty with a key and value") CyPropertyModel propertyValue
 			){
 		Properties properties = getProperties(namespace);
 		properties.setProperty(propertyValue.key, propertyValue.value);

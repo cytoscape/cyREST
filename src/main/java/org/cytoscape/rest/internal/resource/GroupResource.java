@@ -4,18 +4,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Set;
 
-import javax.inject.Singleton;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.DELETE;
-import javax.ws.rs.GET;
-import javax.ws.rs.NotFoundException;
-import javax.ws.rs.POST;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
-import javax.ws.rs.core.Response.Status;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.group.CyGroup;
 import org.cytoscape.group.CyGroupFactory;
@@ -25,26 +26,31 @@ import org.cytoscape.rest.internal.datamapper.GroupMapper;
 import org.cytoscape.rest.internal.model.CountModel;
 import org.cytoscape.rest.internal.model.GroupModel;
 import org.cytoscape.rest.internal.model.GroupSUIDModel;
+import org.cytoscape.rest.internal.model.NewGroupParameterModel;
 import org.cytoscape.rest.internal.serializer.GroupModule;
+import org.cytoscape.rest.internal.task.ResourceManager;
+
+import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.inject.Inject;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiImplicitParam;
-import io.swagger.annotations.ApiImplicitParams;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
-import io.swagger.annotations.ApiResponse;
-import io.swagger.annotations.ApiResponses;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
-@Singleton
+@Component(service = GroupResource.class, property = { "osgi.jaxrs.resource=true" })
 @Path("/v1/networks/{networkId}/groups")
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.GROUPS_TAG})
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.GROUPS_TAG)
 public class GroupResource extends AbstractResource {
 
 	private static final String RESOURCE_URN = "networks:groups";
@@ -69,26 +75,39 @@ public class GroupResource extends AbstractResource {
 	
 	private final GroupMapper mapper;
 
-	@Inject
+	@Reference
 	private CyGroupFactory groupFactory;
 
-	@Inject
+	@Reference
 	private CyGroupManager groupManager;
 
 	public GroupResource() {
-		super();
 		this.mapper = new GroupMapper();
 	}
 
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+	}
+
+	/*
+	public void init(ResourceManager manager) {
+		super.init(manager);
+		this.groupFactory = getService(CyGroupFactory.class);
+		this.groupManager = getService(CyGroupManager.class);
+	}
+	*/
+
 	@GET
-	
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all groups in the network",
-			notes="Returns a list of all the groups in the network specified by the `networkId` parameter.",
-			response=GroupModel.class, responseContainer="List"
-			)
+	@Operation(summary="Get all groups in the network",
+			description="Returns a list of all the groups in the network specified by the `networkId` parameter.",
+			responses = {
+					@ApiResponse(responseCode = "200", description = "Groups in network", 
+			             		 content = { @Content(schema = @Schema(implementation=GroupModel.class))})
+	})
 	public String getAllGroups(
-			@ApiParam(value="Network SUID") @PathParam("networkId") Long networkId) {
+			@Parameter(description="Network SUID") @PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 		final Set<CyGroup> groups = groupManager.getGroupSet(network);
 		try {
@@ -109,11 +128,11 @@ public class GroupResource extends AbstractResource {
 	@GET
 	@Path("/count")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get number of groups in the network",
-		notes="Returns the number of groups in the network"
+	@Operation(summary="Get number of groups in the network",
+		         description="Returns the number of groups in the network"
 			)
 	public CountModel getGroupCount(
-			@ApiParam(value="Network SUID")@PathParam("networkId") Long networkId) {
+			@Parameter(description="Network SUID")@PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 		return new CountModel(Integer.valueOf(groupManager.getGroupSet(network).size()).longValue());
 	}
@@ -121,13 +140,15 @@ public class GroupResource extends AbstractResource {
 	@GET
 	@Path("/{groupNodeId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Get a group by SUID",
-		notes="Returns the group specified by the `groupNodeId` and `networkId` parameters.",
-		response=GroupModel.class
-	)
+	@Operation(summary = "Get a group by SUID",
+		description="Returns the group specified by the `groupNodeId` and `networkId` parameters.",
+		responses = {
+					@ApiResponse(responseCode = "200", description = "Groups for designated SUID", 
+			    		         content = { @Content(array = @ArraySchema(schema = @Schema(implementation=GroupModel.class)))})
+	})
 	public String getGroup(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId, 
-			@ApiParam(value="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId, 
+			@Parameter(description="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 		final CyGroup group = getGroupById(networkId, groupNodeId);
 		try {
@@ -146,10 +167,10 @@ public class GroupResource extends AbstractResource {
 
 	@DELETE
 	
-	@ApiOperation(value="Delete all groups in the network",
-			notes="Deletes all groups in the network specified by `networkId` parameter. The nodes and edges that the groups contained will remain present in the network, however the nodes used to identify the Groups will be deleted.")
+	@Operation(summary="Delete all groups in the network",
+			description="Deletes all groups in the network specified by `networkId` parameter. The nodes and edges that the groups contained will remain present in the network, however the nodes used to identify the Groups will be deleted.")
 	public void deleteAllGroups(
-			@ApiParam(value = "SUID of the Network") @PathParam("networkId") Long networkId) {
+			@Parameter(description = "SUID of the Network") @PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 		final Set<CyGroup> groups = groupManager.getGroupSet(network);
 		try {
@@ -168,11 +189,11 @@ public class GroupResource extends AbstractResource {
 
 	@DELETE
 	@Path("/{groupNodeId}")
-	@ApiOperation(value="Delete a group", 
-			notes="Deletes the group specified by the `groupNodeId` and `networkId` parameters. The nodes and edges that the group contained will remain present in the network, however the node used to identify the Group will be deleted.")
+	@Operation(summary="Delete a group", 
+			description="Deletes the group specified by the `groupNodeId` and `networkId` parameters. The nodes and edges that the group contained will remain present in the network, however the node used to identify the Group will be deleted.")
 	public void deleteGroup(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId, 
-			@ApiParam(value="SUID of the Node representing the Group")@PathParam("groupNodeId") Long groupNodeId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId, 
+			@Parameter(description="SUID of the Node representing the Group")@PathParam("groupNodeId") Long groupNodeId) {
 		final CyGroup group = getGroupById(networkId, groupNodeId);
 		try {
 			groupManager.destroyGroup(group);
@@ -188,29 +209,30 @@ public class GroupResource extends AbstractResource {
 
 	@GET
 	@Path("/{groupNodeId}/expand")
-	@ApiOperation(value="Expand group",
-			notes="Expands the group specified by the `groupNodeId` and `networkId` parameters.")
-	@ApiResponses(value = { 
-			  @ApiResponse(code = 204, message = "Group expanded"),
-			  @ApiResponse(code = 500, message=  "Failed to expand group")
-	}) 
+	@Operation(summary="Expand group",
+			description="Expands the group specified by the `groupNodeId` and `networkId` parameters.",
+			responses={
+			  @ApiResponse(responseCode = "204", description = "Group expanded"),
+			  @ApiResponse(responseCode = "500", description = "Failed to expand group")
+			}
+	) 
 	public Response expandGroup(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId, 
-			@ApiParam(value="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId, 
+			@Parameter(description="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
 		return toggle(networkId, groupNodeId, false);
 	}
 
 	@GET
 	@Path("/{groupNodeId}/collapse")
-	@ApiOperation(value="Collapse group",
-			notes="Collapses the group specified by the `groupNodeId` and `networkId` parameters.")
-	@ApiResponses(value = { 
-			  @ApiResponse(code = 204, message = "Group collapsed"),
-			  @ApiResponse(code = 500, message=  "Failed to collapse group")
+	@Operation(summary="Collapse group",
+			description="Collapses the group specified by the `groupNodeId` and `networkId` parameters.",
+			responses={
+			  @ApiResponse(responseCode = "204", description = "Group collapsed"),
+			  @ApiResponse(responseCode = "500", description =  "Failed to collapse group")
 	}) 
 	public Response collapseGroup(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId, 
-			@ApiParam(value="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId, 
+			@Parameter(description="SUID of the Node representing the Group") @PathParam("groupNodeId") Long groupNodeId) {
 		return toggle(networkId, groupNodeId, true);
 	}
 
@@ -258,15 +280,17 @@ public class GroupResource extends AbstractResource {
 	@POST
 	@Consumes(MediaType.APPLICATION_JSON)
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Create a new group",
-		notes="Create a new group in the network specified by the parameter `networkId`. The contents are specified the message body.",
-		response=GroupSUIDModel.class)
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="New Group name and contents", dataType="org.cytoscape.rest.internal.model.NewGroupParameterModel", paramType="body", required=true)
-	)
+	@Operation(summary="Create a new group",
+		description="Create a new group in the network specified by the parameter `networkId`. The contents are specified the message body.",
+		responses = {
+					@ApiResponse(responseCode = "200", description = "SUID of new group", 
+			    		         content = { @Content(array = @ArraySchema(schema = @Schema(implementation=GroupSUIDModel.class)))})
+	})
+	@RequestBody(description="New Group name and contents", required=true, content = 
+							 @Content(schema=@Schema(implementation=NewGroupParameterModel.class)))
 	public String createGroup(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId, 
-			@ApiParam(hidden=true) final InputStream is) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId, 
+			@Parameter(hidden=true) final InputStream is) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 		final ObjectMapper objMapper = new ObjectMapper();
 

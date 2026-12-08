@@ -2,33 +2,52 @@ package org.cytoscape.rest.internal.resource;
 
 import java.util.Set;
 
-import javax.inject.Singleton;
-import javax.ws.rs.GET;
-import javax.ws.rs.Path;
-import javax.ws.rs.Produces;
-import javax.ws.rs.QueryParam;
-import javax.ws.rs.WebApplicationException;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response.Status;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.rest.internal.CyRESTConstants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
+
+import org.osgi.service.component.annotations.Component;
 
 import static org.cytoscape.rest.internal.resource.NetworkErrorConstants.*;
+import org.cytoscape.rest.internal.task.ResourceManager;
 
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.NETWORKS_TAG})
-@Singleton
+@Component(service = NetworkFullResource.class, property = { "osgi.jaxrs.resource=true" })
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.NETWORKS_TAG)
 @Path("/v1/networks.json")
 public class NetworkFullResource extends AbstractResource {
 
 	private static final String RESOURCE_URN = "networks";
+
+	public NetworkFullResource() {
+		super();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+	}
+
+	/*
+	public void init(ResourceManager manager) {
+		super.init(manager);
+	}
+	*/
 
 	@Override
 	public String getResourceURI() {
@@ -42,19 +61,15 @@ public class NetworkFullResource extends AbstractResource {
 		return logger;
 	}
 	
-	public NetworkFullResource() {
-		super();
-	}
-	
 	@GET
 	@Produces(MediaType.APPLICATION_JSON + "; charset=UTF-8")
-	@ApiOperation(
-			value=" Get networks in Cytoscape.js JSON format",
-			notes="Returns a list of all networks as an array of "
+	@Operation(
+			summary=" Get networks in Cytoscape.js JSON format",
+			description="Returns a list of all networks as an array of "
 					+ "[Cytoscape.js]("+CyRESTConstants.CYTOSCAPE_JS_FILE_FORMAT_LINK+") format entries.\n\n" + NETWORK_QUERY_DESCRIPTION)
 	public String getNetworks(
-			@ApiParam(value=COLUMN_DESCRIPTION, required=false) @QueryParam("column") String column, 
-			@ApiParam(value=QUERY_STRING_DESCRIPTION, required=false) @QueryParam("query") String query) {
+			@Parameter(description=COLUMN_DESCRIPTION, required=false) @QueryParam("column") String column, 
+			@Parameter(description=QUERY_STRING_DESCRIPTION, required=false) @QueryParam("query") String query) {
 		Set<CyNetwork> networks;
 		
 		if (column == null && query == null) {

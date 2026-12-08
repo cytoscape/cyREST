@@ -5,63 +5,76 @@ import java.util.HashMap;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
 
-import javax.inject.Singleton;
-import javax.validation.constraints.NotNull;
-import javax.ws.rs.GET;
-import javax.ws.rs.Path;
-import javax.ws.rs.Produces;
-import javax.ws.rs.core.MediaType;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.ci.CISwaggerConstants;
+import org.cytoscape.rest.internal.CyRESTConstants;
 import org.cytoscape.rest.internal.task.AutomationAppTracker;
 import org.cytoscape.rest.internal.task.ResourceManager;
-import org.osgi.framework.Bundle;
+import org.cytoscape.rest.internal.task.SwaggerResourceTracker;
+import org.osgi.framework.BundleContext;
+import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import com.google.inject.Inject;
 
-import io.swagger.annotations.ExternalDocs;
-import io.swagger.annotations.Info;
-import io.swagger.annotations.SwaggerDefinition;
-import io.swagger.annotations.Tag;
-import io.swagger.jaxrs.Reader;
-import io.swagger.jaxrs.config.BeanConfig;
-import io.swagger.jaxrs.config.ReaderListener;
-import io.swagger.models.HttpMethod;
-import io.swagger.models.Operation;
+import io.swagger.v3.core.util.Json;
+import io.swagger.v3.oas.annotations.ExternalDocumentation;
+import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.integration.OpenApiConfigurationException;
+import io.swagger.v3.oas.integration.SwaggerConfiguration;
+import io.swagger.v3.oas.integration.api.OpenApiReader;
+import io.swagger.v3.jaxrs2.integration.JaxrsAnnotationScanner;
+import io.swagger.v3.jaxrs2.integration.JaxrsOpenApiContextBuilder;
+import io.swagger.v3.jaxrs2.integration.resources.OpenApiResource;
+import io.swagger.v3.jaxrs2.Reader;
+import io.swagger.v3.jaxrs2.ReaderListener;
+// import io.swagger.v3.oas.models.HttpMethod; -- use method attribute in @Operation
 
-import io.swagger.models.Response;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.PathItem.HttpMethod;
+import io.swagger.v3.oas.models.Paths;
 
-import io.swagger.models.Swagger;
-import io.swagger.models.properties.ArrayProperty;
-import io.swagger.models.properties.ObjectProperty;
-import io.swagger.models.properties.Property;
-import io.swagger.models.properties.RefProperty;
-import io.swagger.util.Json;
+import io.swagger.v3.oas.models.info.Info;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.responses.ApiResponse;
+import io.swagger.v3.oas.models.servers.Server;
+import io.swagger.v3.oas.models.tags.Tag;
 
+@Component(service = CyRESTSwagger.class, property = { "osgi.jaxrs.resource=true" })
 @Path("/v1/swagger.json")
-@Singleton
 public class CyRESTSwagger extends AbstractResource
 {
-	@Inject
-	@NotNull
-	AutomationAppTracker appTracker;
-	
 	private static final String RESOURCE_URN = "swagger";
+
 
 	@Override
 	public String getResourceURI() {
 		return RESOURCE_URN;
 	}
 	
-	private final static Logger logger = LoggerFactory.getLogger(CollectionResource.class);
+	private final static Logger logger = LoggerFactory.getLogger(CyRESTSwagger.class);
 	
 	@Override
 	public Logger getResourceLogger() {
@@ -71,20 +84,40 @@ public class CyRESTSwagger extends AbstractResource
 	private String swaggerDefinition;
 
 	final Set<Class<?>> classes = new HashSet<Class<?>>();
+	final Set<String> classNames = new HashSet<String>();
 
 	public void addResource(Class<?> clazz)
 	{
 		classes.add(clazz);
+		classNames.add(clazz.toString());
 		updateSwagger();
 	}
 
 	public void removeResource(Class<?> clazz)
 	{
 		classes.remove(clazz);
+		classNames.remove(clazz.toString());
 		updateSwagger();
 	}
 
 	public CyRESTSwagger(){
+		super();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+
+		logger.debug("Swagger init called");
+
+		BundleContext bundleContext = manager.getBundleContext();
+		try {
+			SwaggerResourceTracker swaggerResourceTracker = new SwaggerResourceTracker(bundleContext,bundleContext.createFilter(CyRESTConstants.ANY_SERVICE_FILTER), this);
+			swaggerResourceTracker.open();
+		} catch (Exception e) {
+			logger.error("Unable to initialize the Swagger resource tracker", e);
+		}
+
 		updateSwagger();
 	}
 
@@ -100,75 +133,95 @@ public class CyRESTSwagger extends AbstractResource
 
 	protected void buildSwagger()
 	{
-		final Set<Class<?>> classes = new HashSet<Class<?>>(this.classes);
-		BeanConfig beanConfig = new BeanConfig(){
-			public Set<Class<?>> classes()
-			{
-				//Set<Class<?>> classes = new HashSet<Class<?>>();
-				//classes.addAll();
-				classes.add(CyRESTSwaggerConfig.class);
-				return classes;
-			}
-		};
 
-		//FIXME This needs to get set from the ResourceManager
-		beanConfig.setHost(ResourceManager.HOST + ":" + cyRESTPort);
-		beanConfig.setScan(true);
-		beanConfig.setPrettyPrint(true);
 
-		Swagger swagger = beanConfig.getSwagger();
+		String automationAppReport = manager.getAutomationAppTracker().getMarkdownReport(); 
 
-		String automationAppReport = appTracker.getMarkdownReport(); 
-		swagger.getInfo().setDescription(SWAGGER_INFO_DESCRIPTION + automationAppReport);
-		
-		wrapCIResponses(swagger);
-		addCommandLinks(swagger);
+		OpenAPI openAPI = new OpenAPI()
+				.info(new Info()
+						.title("CyREST API")
+						.description(SWAGGER_INFO_DESCRIPTION + automationAppReport))
+				.servers(Collections.singletonList(new Server().url(ResourceManager.HOST + ":" + manager.getCyRESTPort())));
+
+		SwaggerConfiguration oasConfiguration = new SwaggerConfiguration()
+				.openAPI(openAPI)
+				.resourcePackages(classNames)
+				.prettyPrint(true);
+
+		try {
+			new JaxrsOpenApiContextBuilder()
+				.openApiConfiguration(oasConfiguration)
+				.buildContext(true);
+		} catch (OpenApiConfigurationException e) {
+			logger.warn("Unable to build the OpenAPI context", e);
+		}
+
+		Reader reader = new Reader(openAPI);
+
+		for (Class<?> clazz: classes) {
+			reader.read(clazz, "", null, false, null, null, new LinkedHashSet<String>(), new ArrayList<Parameter>(), new HashSet<Class<?>>());
+		}
 
 		// serialization of the Swagger definition
 		try 
 		{
-			Json.mapper().enable(SerializationFeature.INDENT_OUTPUT);
-			this.swaggerDefinition = Json.mapper().writeValueAsString(swagger);
+			ObjectMapper mapper = Json.mapper();
+			this.swaggerDefinition = mapper.writeValueAsString(reader.getOpenAPI());
 		} catch (JsonProcessingException e) {
 			e.printStackTrace();
 			throw new RuntimeException(e);
 		}
+
 	}
 
-	private void wrapCIResponses(Swagger swagger) {
-		Map<String, io.swagger.models.Path> paths = swagger.getPaths();
+	private void wrapCIResponses(OpenAPI openAPI) {
+		Paths paths = openAPI.getPaths();
 		if (paths != null)
-			for (Map.Entry<String, io.swagger.models.Path> pathEntry : paths.entrySet()) {
+			for (Map.Entry<String, PathItem> pathEntry : paths.entrySet()) {
 				try {
-				Map<HttpMethod, Operation> operationMap = pathEntry.getValue().getOperationMap();
-				for (Map.Entry<HttpMethod, Operation> operationEntry : operationMap.entrySet()) {
+					Operation operation = pathEntry.getValue().getGet();
+					if (operation != null)
+						wrapOperation(pathEntry, operation);
 
-					Object ciExtension = operationEntry.getValue().getVendorExtensions().get(CISwaggerConstants.X_CI_EXTENSION);
+					operation = pathEntry.getValue().getPost();
+					if (operation != null)
+						wrapOperation(pathEntry, operation);
 
-					if (ciExtension != null && ciExtension instanceof Map) {
-						Map<?,?> map = (Map<?, ?>) ciExtension;
-						if (CISwaggerConstants.TRUE.equals(map.get(CISwaggerConstants.CI_EXTENSION_CI_WRAPPING))) {
-						
-							for (Map.Entry<String, Response> responseEntry : operationEntry.getValue().getResponses().entrySet()) {
-								
-								//System.out.println("Wrapping " + responseEntry.getKey() + " response for path " + pathEntry.getKey() + " data model:" + responseEntry.getValue().getDescription());
+					operation = pathEntry.getValue().getPut();
+					if (operation != null)
+						wrapOperation(pathEntry, operation);
 
-								Map<String, Property> propertyMap = new HashMap<String, Property>();
-								propertyMap.put("data", responseEntry.getValue().getSchema());
-
-								RefProperty errorProperty = new RefProperty("#/definitions/CIError");
-
-								propertyMap.put("errors", new ArrayProperty(errorProperty));
-								ObjectProperty ciProperty = new ObjectProperty(propertyMap);
-
-								responseEntry.getValue().setSchema(ciProperty);
-							}
-						}
-					}
-				}
+					operation = pathEntry.getValue().getDelete();
+					if (operation != null)
+						wrapOperation(pathEntry, operation);
 				} catch (Exception e)
 				{
 					e.printStackTrace();
+				}
+			}
+	}
+
+	private void wrapOperation(Map.Entry<String, PathItem> pathEntry, Operation operation) {
+
+		Object ciExtension = operation.getExtensions().get(CISwaggerConstants.X_CI_EXTENSION);
+
+		if (ciExtension != null && ciExtension instanceof Map) {
+				Map<?,?> map = (Map<?, ?>) ciExtension;
+				if (CISwaggerConstants.TRUE.equals(map.get(CISwaggerConstants.CI_EXTENSION_CI_WRAPPING))) {
+
+					for (Map.Entry<String, ApiResponse> responseEntry : operation.getResponses().entrySet()) {
+
+						logger.debug("Wrapping {} response for path {} data model: {}", responseEntry.getKey(), pathEntry.getKey(), responseEntry.getValue().getDescription());
+
+						Content content = responseEntry.getValue().getContent();
+						if (content != null) {
+							for (String mediaTypeName:content.keySet()) {
+								Schema schemaToWrap = content.get(mediaTypeName).getSchema();
+								Schema wrappedSchema = new Schema<>().addProperty("data",schemaToWrap).addProperty("errors", new ArraySchema().$ref("#/definitions/CIError"));
+								content.get(mediaTypeName).setSchema(wrappedSchema);
+							}
+						}
+					}
 				}
 			}
 	}
@@ -181,8 +234,8 @@ public class CyRESTSwagger extends AbstractResource
 	private String getCommandLink() {
 		String url;
 		try {
-			url = "http://localhost:"+cyRESTPort+"/v1/swaggerUI/swagger-ui/index.html"
-					+ "?url=" + URLEncoder.encode("http://" + ResourceManager.HOST + ":" + this.cyRESTPort + "/v1/commands/swagger.json", "UTF-8");
+			url = "http://localhost:"+manager.getCyRESTPort()+"/v1/swaggerUI/swagger-ui/index.html"
+					+ "?url=" + URLEncoder.encode("http://" + ResourceManager.HOST + ":" + manager.getCyRESTPort() + "/v1/commands/swagger.json", "UTF-8");
 		
 			//TODO this should be done with a string formatting utility.
 		return COMMAND_LINK_PREFIX +url + COMMAND_LINK_POSTFIX;
@@ -192,37 +245,51 @@ public class CyRESTSwagger extends AbstractResource
 		}
 	}
 	
-	private void addCommandLinks(Swagger swagger) {
-		Map<String, io.swagger.models.Path> paths = swagger.getPaths();
+	private void addCommandLinks(OpenAPI openAPI) {
+		Paths paths = openAPI.getPaths();
 		
 		if (paths != null) {
-			for (Map.Entry<String, io.swagger.models.Path> pathEntry : paths.entrySet()) {
-				
-				Map<HttpMethod, Operation> operationMap = pathEntry.getValue().getOperationMap();
-				for (Map.Entry<HttpMethod, Operation> operationEntry : operationMap.entrySet()) {
+			for (Map.Entry<String, PathItem> pathEntry : paths.entrySet()) {
+				try {
+					Operation operation = pathEntry.getValue().getGet();
+					if (operation != null)
+						wrapCommand(pathEntry, operation);
 
-					if (operationEntry.getValue().getTags() != null && operationEntry.getValue().getTags().contains(CyRESTSwagger.CyRESTSwaggerConfig.COMMANDS_TAG))
-					{
-						String description = operationEntry.getValue().getDescription();
-						if (description == null) {
-							description = "";
-						}
-						description += getCommandLink();
-						operationEntry.getValue().setDescription(description);
-					}
+					operation = pathEntry.getValue().getPost();
+					if (operation != null)
+						wrapCommand(pathEntry, operation);
 
-					//Should be want to scan descriptions, parameter details, etc. and automatically generate links,
-					//this is how it could happen. Note that 
-					//operationEntry.getValue().setDescription("Test afterScan replacement.");
+					operation = pathEntry.getValue().getPut();
+					if (operation != null)
+						wrapCommand(pathEntry, operation);
+
+					operation = pathEntry.getValue().getDelete();
+					if (operation != null)
+						wrapCommand(pathEntry, operation);
+				} catch (Exception e)
+				{
+					e.printStackTrace();
 				}
 			}
-
 		}
+	}
 
+	private void wrapCommand(Map.Entry<String, PathItem> pathEntry, Operation operation) {
+
+		if (operation.getTags() != null && operation.getTags().contains(CyRESTSwagger.CyRESTSwaggerConfig.COMMANDS_TAG))
+		{
+			String description = operation.getDescription();
+			if (description == null) {
+				description = "";
+			}
+			description += getCommandLink();
+			operation.setDescription(description);
+		}
 	}
 
 	@Produces(MediaType.APPLICATION_JSON)
 	@GET
+	@Path("/")
 	public String get()
 	{
 		if (swaggerDefinition == null)
@@ -232,51 +299,10 @@ public class CyRESTSwagger extends AbstractResource
 		return swaggerDefinition;
 	}
 
+
+
 	private static final String SWAGGER_INFO_DESCRIPTION =  "A RESTful service for accessing Cytoscape 3.\n\n";
 	
-	
-	@SwaggerDefinition(
-			info = @Info(
-					description = "A RESTful service for accessing Cytoscape 3.",
-					version = "V2.0.0",
-					title = "CyREST API"
-					//termsOfService = "http://theweatherapi.io/terms.html",
-					// contact = @Contact(
-					//   name = "Rain Moore", 
-					//    email = "rain.moore@theweatherapi.io", 
-					//    url = "http://theweatherapi.io"
-					// ),
-					// license = @License(
-					//    name = "Apache 2.0", 
-					//    url = "http://www.apache.org/licenses/LICENSE-2.0"
-					// )
-					),
-			//Be wary of this host parameter if you are using BeanConfig; use one or the other, as they will
-			//cause conflicts.
-			//host = "localhost:1234",
-			basePath = "",
-			consumes = {"application/json", "application/xml"},
-			produces = {"application/json", "application/xml"},
-			schemes = {SwaggerDefinition.Scheme.HTTP},
-			tags = 
-		{
-				@Tag(name = CyRESTSwaggerConfig.COLLECTIONS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.COMMANDS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.CYTOSCAPE_SYSTEM_TAG),
-				@Tag(name = CyRESTSwaggerConfig.GROUPS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.LAYOUTS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.NETWORKS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.NETWORK_VIEWS_TAG),
-				@Tag(name = CyRESTSwaggerConfig.PROPERTIES_TAG),
-				@Tag(name = CyRESTSwaggerConfig.REST_SERVICE_TAG),
-				@Tag(name = CyRESTSwaggerConfig.SESSION_TAG),
-				@Tag(name = CyRESTSwaggerConfig.TABLES_TAG),	
-				@Tag(name = CyRESTSwaggerConfig.USER_INTERFACE_TAG),			
-				@Tag(name = CyRESTSwaggerConfig.VISUAL_PROPERTIES_TAG),
-				@Tag(name = CyRESTSwaggerConfig.VISUAL_STYLES_TAG)
-		}, 
-		externalDocs = @ExternalDocs(value = "Cytoscape", url = "http://cytoscape.org/")
-			)
 	public static class CyRESTSwaggerConfig implements ReaderListener
 	{
 
@@ -297,12 +323,12 @@ public class CyRESTSwagger extends AbstractResource
 		public static final String CYTOSCAPE_SYSTEM_TAG = "Cytoscape System";
 
 		@Override
-		public void beforeScan(Reader arg0, Swagger arg1) 
+		public void beforeScan(OpenApiReader reader, OpenAPI openAPI) 
 		{
 
 		}
 
-		public void afterScan(Reader reader, Swagger swagger)
+		public void afterScan(OpenApiReader reader, OpenAPI openAPI)
 		{
 			
 		}

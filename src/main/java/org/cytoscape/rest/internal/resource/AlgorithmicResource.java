@@ -11,18 +11,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import javax.inject.Singleton;
-import javax.validation.constraints.NotNull;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.GET;
-import javax.ws.rs.PUT;
-import javax.ws.rs.Path;
-import javax.ws.rs.PathParam;
-import javax.ws.rs.Produces;
-import javax.ws.rs.QueryParam;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response;
-import javax.ws.rs.core.Response.Status;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import jakarta.ws.rs.core.Response.Status;
+
+import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.rest.internal.ClearAllEdgeBends;
@@ -31,27 +32,43 @@ import org.cytoscape.rest.internal.datamapper.MapperUtil;
 import org.cytoscape.rest.internal.model.LayoutColumnTypesModel;
 import org.cytoscape.rest.internal.model.LayoutModel;
 import org.cytoscape.rest.internal.model.LayoutParameterModel;
+import org.cytoscape.rest.internal.model.LayoutParameterValueModel;
 import org.cytoscape.rest.internal.model.MessageModel;
+import org.cytoscape.rest.internal.task.HeadlessTaskMonitor;
+import org.cytoscape.rest.internal.task.ResourceManager;
+import org.cytoscape.task.NetworkCollectionTaskFactory;
+import org.cytoscape.task.NetworkTaskFactory;
 import org.cytoscape.task.NetworkViewTaskFactory;
+import org.cytoscape.task.NetworkViewCollectionTaskFactory;
+
 import org.cytoscape.view.layout.CyLayoutAlgorithm;
 import org.cytoscape.view.layout.CyLayoutAlgorithmManager;
 import org.cytoscape.view.model.CyNetworkView;
+import org.cytoscape.view.model.CyNetworkViewManager;
+import org.cytoscape.view.vizmap.VisualMappingManager;
 import org.cytoscape.view.vizmap.VisualStyle;
 import org.cytoscape.work.TaskIterator;
 import org.cytoscape.work.TaskMonitor;
 import org.cytoscape.work.Tunable;
+
+import org.osgi.service.component.annotations.Component;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.google.inject.Inject;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiImplicitParam;
-import io.swagger.annotations.ApiImplicitParams;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
 /**
  * 
@@ -59,32 +76,57 @@ import io.swagger.annotations.ApiParam;
  * Runs Cytoscape tasks, such as layouts or apply Style.
  * 
  */
-@Api()
-@Singleton
+@Tag(name="Algorithms")
+@Component(service = AlgorithmicResource.class, property = { "osgi.jaxrs.resource=true" }, immediate=true)
 @Path("/v1/apply")
 public class AlgorithmicResource extends AbstractResource {
 
-	@Inject
-	@NotNull
 	private TaskMonitor headlessTaskMonitor;
 
-	@Inject
-	@NotNull
+	@Reference
 	private CyLayoutAlgorithmManager layoutManager;
 
-	@Inject
-	@NotNull
+	@Reference(target = "(title=Fit Content)")
 	private NetworkViewTaskFactory fitContent;
 
-	@Inject
-	@NotNull
+	@Reference
+	private CyNetworkViewManager networkViewManager;
+
 	private EdgeBundler edgeBundler;
 	
-	@Inject
-	@NotNull
 	private ClearAllEdgeBends clearAllEdgeBends;
 
 	private static final String RESOURCE_URN = "apply";
+
+	public AlgorithmicResource() {
+		super();
+		headlessTaskMonitor = new HeadlessTaskMonitor();
+	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+
+		final NetworkTaskFactory edgeBundlerTF = manager.getService(NetworkTaskFactory.class, "(title=All Nodes and Edges)");
+		final NetworkViewCollectionTaskFactory clearEdgeBends = manager.getService(NetworkViewCollectionTaskFactory.class, "(id=clearAllEdgeBendsFactory)");
+
+		edgeBundler = new EdgeBundlerImpl(edgeBundlerTF);
+	}
+
+	/*
+	public void init(final ResourceManager manager) {
+		super.init(manager);
+		headlessTaskMonitor = new HeadlessTaskMonitor();
+		layoutManager = manager.getService(CyLayoutAlgorithmManager.class);
+		fitContent = manager.getService(NetworkViewTaskFactory.class, "(title=Fit Content)");
+		networkViewManager = manager.getService(CyNetworkViewManager.class);
+
+		final NetworkTaskFactory edgeBundlerTF = manager.getService(NetworkTaskFactory.class, "(title=All Nodes and Edges)");
+		final NetworkViewCollectionTaskFactory clearEdgeBends = manager.getService(NetworkViewCollectionTaskFactory.class, "(id=clearAllEdgeBendsFactory)");
+
+		edgeBundler = new EdgeBundlerImpl(edgeBundlerTF);
+	}
+	*/
 
 	@Override
 	public String getResourceURI() {
@@ -110,15 +152,15 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/layouts/{algorithmName}/{networkId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Apply a Layout to a Network", 
-		notes="Applies the Layout specified by the `algorithmName` parameter to the Network "
+	@Operation(summary="Apply a Layout to a Network", 
+		description="Applies the Layout specified by the `algorithmName` parameter to the Network "
 				+ "specified by the `networkId` parameter. If the Layout is has an option to "
 				+ "use a Column, it can be specified by the `column` parameter.",
 		tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG})
 	public MessageModel applyLayout(
-			@ApiParam(value="Name of layout algorithm", example="circular") @PathParam("algorithmName") String algorithmName,
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId,
-			@ApiParam(value="Name of the Column to be used by the Layout", required=false) @QueryParam("column") String column) {
+			@Parameter(description="Name of layout algorithm", example="circular") @PathParam("algorithmName") String algorithmName,
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId,
+			@Parameter(description="Name of the Column to be used by the Layout", required=false) @QueryParam("column") String column) {
 		
 		throw404ifYFiles(algorithmName);
 		
@@ -173,13 +215,15 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/layouts/{algorithmName}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get all details of a Layout algorithm", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-	 notes = "Returns all the details, including names, parameters, and compatible column types for the Layout algorithm "
-	 		+ "specified by the `algorithmName` parameter.",
-	 		response=LayoutModel.class
+	@Operation(summary="Get all details of a Layout algorithm", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
+	 description = "Returns all the details, including names, parameters, and compatible column types for the Layout algorithm "
+	 		+ "specified by the `algorithmName` parameter."
 			)
+	@ApiResponses(value = {
+		@ApiResponse(responseCode = "200", description = "Success", content = { @Content(schema = @Schema(implementation = LayoutModel.class)) }),
+	})
 	public Response getLayout(
-			@ApiParam(value="Name of the Layout algorithm") @PathParam("algorithmName") String algorithmName) {
+			@Parameter(description="Name of the Layout algorithm") @PathParam("algorithmName") String algorithmName) {
 		
 		throw404ifYFiles(algorithmName);
 		
@@ -213,12 +257,18 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/layouts/{algorithmName}/parameters")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get Layout parameters", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-			notes="Returns all editable parameters for the Layout algorithm specified by the "
-					+ "`algorithmName` parameter.",
-					response=LayoutParameterModel.class, responseContainer="List")
+	@Operation(summary="Get Layout parameters", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
+			description="Returns all editable parameters for the Layout algorithm specified by the "
+					+ "`algorithmName` parameter.")
+	@ApiResponses(value = {
+		@ApiResponse(responseCode = "200", description = "Success", 
+		             content = { 
+										@Content( array = @ArraySchema(
+										    schema = @Schema(implementation = LayoutParameterModel.class)))
+								 }),
+	})
 	public Response getLayoutParameters(
-			@ApiParam(value="Name of the Layout algorithm") @PathParam("algorithmName") String algorithmName) {
+			@Parameter(description="Name of the Layout algorithm") @PathParam("algorithmName") String algorithmName) {
 		
 		throw404ifYFiles(algorithmName);
 		
@@ -254,13 +304,15 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/layouts/{algorithmName}/columntypes")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Get column data types compatible a Layout algorithm", 
+	@Operation(summary="Get column data types compatible a Layout algorithm", 
 		tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-		notes="Returns a list of all compatible column data types for the Layout algorithm "
-				+ "specified by the `algorithmName` parameter.",
-		response=LayoutColumnTypesModel.class)
+		description="Returns a list of all compatible column data types for the Layout algorithm "
+				+ "specified by the `algorithmName` parameter.")
+	@ApiResponses(value = {
+		@ApiResponse(responseCode = "200", description = "Success", content = { @Content(schema = @Schema(implementation = LayoutColumnTypesModel.class)) }),
+	})
 	public Response getCompatibleColumnDataTypes(
-			@ApiParam(value="Name of layout algorithm") @PathParam("algorithmName") String algorithmName) {
+			@Parameter(description="Name of layout algorithm") @PathParam("algorithmName") String algorithmName) {
 
 		throw404ifYFiles(algorithmName);
 		
@@ -302,16 +354,14 @@ public class AlgorithmicResource extends AbstractResource {
 	@PUT
 	@Path("/layouts/{algorithmName}/parameters")
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Update Layout parameters for a Layout algorithm", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-	notes="Updates the Layout parameters for the Layout algorithm specified by the `algorithmName` parameter."
+	@Operation(summary="Update Layout parameters for a Layout algorithm", tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
+	description="Updates the Layout parameters for the Layout algorithm specified by the `algorithmName` parameter."
 	)
-	@ApiImplicitParams(
-			@ApiImplicitParam(value="A list of Layout Parameters with Values.", 
-				dataType="[Lorg.cytoscape.rest.internal.model.LayoutParameterValueModel;", paramType="body", required=true)
-			)
+	@RequestBody(description="A list of Layout Parameters with Values.", required=true, content = 
+							 @Content(schema=@Schema(type = "array", implementation=LayoutParameterValueModel.class)))
 	public Response updateLayoutParameters(
-			@ApiParam(value="Name of the layout algorithm") @PathParam("algorithmName") String algorithmName, 
-			@ApiParam(hidden=true) final InputStream is
+			@Parameter(description="Name of the layout algorithm") @PathParam("algorithmName") String algorithmName, 
+			@Parameter(hidden=true) final InputStream is
 			) {
 		
 		throw404ifYFiles(algorithmName);
@@ -411,12 +461,12 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/styles/{styleName}/{networkId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value="Apply Visual Style to a network", 
-		notes="Applies the Visual Style specified by the `styleName` parameter to the network specified by the `networkId` parameter.",
+	@Operation(summary="Apply Visual Style to a network", 
+		description="Applies the Visual Style specified by the `styleName` parameter to the network specified by the `networkId` parameter.",
 		tags={CyRESTSwagger.CyRESTSwaggerConfig.VISUAL_STYLES_TAG})
 	public MessageModel applyStyle(
-			@ApiParam(value="Name of the Visual Style") @PathParam("styleName") String styleName,
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId
+			@Parameter(description="Name of the Visual Style") @PathParam("styleName") String styleName,
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId
 			) {
 
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
@@ -465,12 +515,12 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/fit/{networkId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(
-		value="Fit network to the window", 
+	@Operation(
+		summary="Fit network to the window", 
 		tags={CyRESTSwagger.CyRESTSwaggerConfig.NETWORK_VIEWS_TAG},
-		notes="Fit the first available Network View for the Network specified by the `networkId` parameter to the current window.")
+		description="Fit the first available Network View for the Network specified by the `networkId` parameter to the current window.")
 	public MessageModel fitContent(
-			@ApiParam(value="SUID of the Network", required=true) @PathParam("networkId") Long networkId) {
+			@Parameter(description="SUID of the Network", required=true) @PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 
 		Collection<CyNetworkView> views = this.networkViewManager
@@ -505,13 +555,13 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/edgebundling/{networkId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(
-			value="Apply Edge Bundling to a network", 
+	@Operation(
+			summary="Apply Edge Bundling to a network", 
 			tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-			notes="Apply edge bundling to the Network specified by the `networkId` parameter. Edge bundling is executed with default parameters; at present, optional parameters are not supported."
+			description="Apply edge bundling to the Network specified by the `networkId` parameter. Edge bundling is executed with default parameters; at present, optional parameters are not supported."
 			)
 	public MessageModel bundleEdge(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 
 		Collection<CyNetworkView> views = this.networkViewManager
@@ -546,13 +596,13 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/clearalledgebends/{networkId}")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(
-			value="Clear all edge bends in a network", 
+	@Operation(
+			summary="Clear all edge bends in a network", 
 			tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-			notes="Clear all edge bends in the Network specified by the `networkId` parameter."
+			description="Clear all edge bends in the Network specified by the `networkId` parameter."
 			)
 	public MessageModel clearAllEdgeBends(
-			@ApiParam(value="SUID of the Network") @PathParam("networkId") Long networkId) {
+			@Parameter(description="SUID of the Network") @PathParam("networkId") Long networkId) {
 		final CyNetwork network = getCyNetwork(NETWORK_NOT_FOUND_ERROR, networkId);
 
 		Collection<CyNetworkView> views = this.networkViewManager
@@ -587,11 +637,11 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/layouts")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(
-			nickname="layoutList",
-			value="Get all available Layout names", 
+	@Operation(
+			operationId="layoutList",
+			summary="Get all available Layout names", 
 			tags={CyRESTSwagger.CyRESTSwaggerConfig.LAYOUTS_TAG},
-			notes="Returns all available layouts as a list of layout names.\n\n"
+			description="Returns all available layouts as a list of layout names.\n\n"
 					+ "<h3>Important Note</h3>\n\n" 
 					+"This <strong>does not include yFiles layout algorithms</strong>, due to license issues."
 			)
@@ -606,10 +656,10 @@ public class AlgorithmicResource extends AbstractResource {
 	@GET
 	@Path("/styles")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(
-			value="Get list of all Visual Style names", 
+	@Operation(
+			summary="Get list of all Visual Style names", 
 			tags={CyRESTSwagger.CyRESTSwaggerConfig.VISUAL_STYLES_TAG},
-			notes="Returns a list of all Visual Style names. Style names may not be unique."
+			description="Returns a list of all Visual Style names. Style names may not be unique."
 			)
 	public Collection<String> getStyleNames() {
 		return vmm.getAllVisualStyles().stream()
@@ -632,5 +682,36 @@ public class AlgorithmicResource extends AbstractResource {
 					getResourceLogger(), null);
 		}
 	}
+
+	class EdgeBundlerImpl implements EdgeBundler {
+    private final NetworkTaskFactory bundler;
+
+    public EdgeBundlerImpl(final NetworkTaskFactory tf) {
+      this.bundler = tf;
+    }
+
+    @Override
+    public NetworkTaskFactory getBundlerTF() {
+      return bundler;
+    }
+
+  }
+
+  class ClearAllEdgeBendsImpl implements ClearAllEdgeBends {
+    private final NetworkViewCollectionTaskFactory clearAllEdgeBendsTF;
+
+    public ClearAllEdgeBendsImpl(final NetworkViewCollectionTaskFactory clearAllEdgeBendsTF) {
+      this.clearAllEdgeBendsTF = clearAllEdgeBendsTF;
+    }
+
+    @Override
+    public NetworkViewCollectionTaskFactory getClearAllEdgeBendsTF() {
+
+      return clearAllEdgeBendsTF;
+    }
+
+
+  }
+
 	
 }

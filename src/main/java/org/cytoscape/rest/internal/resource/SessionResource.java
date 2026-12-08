@@ -3,23 +3,25 @@ package org.cytoscape.rest.internal.resource;
 import java.io.File;
 import java.io.IOException;
 
-import javax.inject.Singleton;
-import javax.validation.constraints.NotNull;
-import javax.ws.rs.Consumes;
-import javax.ws.rs.DELETE;
-import javax.ws.rs.GET;
-import javax.ws.rs.POST;
-import javax.ws.rs.Path;
-import javax.ws.rs.Produces;
-import javax.ws.rs.QueryParam;
-import javax.ws.rs.core.MediaType;
-import javax.ws.rs.core.Response.Status;
+import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response.Status;
 
-import org.cytoscape.rest.internal.model.MessageModel;
+import org.osgi.service.component.annotations.Reference;
+
 import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.rest.internal.model.FileModel;
+import org.cytoscape.rest.internal.model.MessageModel;
 import org.cytoscape.rest.internal.model.SessionNameModel;
 import org.cytoscape.rest.internal.task.HeadlessTaskMonitor;
+import org.cytoscape.rest.internal.task.ResourceManager;
 import org.cytoscape.session.CySessionManager;
 import org.cytoscape.task.create.NewSessionTaskFactory;
 import org.cytoscape.task.read.OpenSessionTaskFactory;
@@ -27,25 +29,37 @@ import org.cytoscape.task.write.SaveSessionAsTaskFactory;
 import org.cytoscape.task.write.SaveSessionTaskFactory;
 import org.cytoscape.work.Task;
 import org.cytoscape.work.TaskIterator;
+import org.osgi.service.component.annotations.Component;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.inject.Inject;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiOperation;
-import io.swagger.annotations.ApiParam;
-
-@Api(tags = {CyRESTSwagger.CyRESTSwaggerConfig.SESSION_TAG})
-@Singleton
+@Component(service = SessionResource.class, property = { "osgi.jaxrs.resource=true" })
+@Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.SESSION_TAG)
 @Path("/v1/session")
 public class SessionResource extends AbstractResource {
 
 	static final String RESOURCE_URN = "session";
 
-	@Inject
-	protected CyEventHelper cyEventHelper;
-	
+	@Reference
+	private CySessionManager sessionManager;
+
+	@Reference
+	private SaveSessionAsTaskFactory saveSessionAsTaskFactory;
+
+	@Reference
+	private OpenSessionTaskFactory openSessionTaskFactory;
+
+	@Reference
+	private NewSessionTaskFactory newSessionTaskFactory;
+
 	@Override
 	public String getResourceURI() {
 		return RESOURCE_URN;
@@ -60,37 +74,35 @@ public class SessionResource extends AbstractResource {
 	
 	public static final int INTERNAL_METHOD_ERROR = 1;
 	
-	@Inject
-	@NotNull
-	private CySessionManager sessionManager;
-
-	
-	private SaveSessionTaskFactory saveSessionTaskFactory;
-
-	@Inject
-	@NotNull
-	private SaveSessionAsTaskFactory saveSessionAsTaskFactory;
-
-	@Inject
-	@NotNull
-	private OpenSessionTaskFactory openSessionTaskFactory;
-
-	@Inject
-	@NotNull
-	private NewSessionTaskFactory newSessionTaskFactory;
-
-
 	public SessionResource() {
 		super();
 	}
+
+	@Reference
+	protected void init(ResourceManager manager) {
+		super.init(manager);
+	}
+
+	/*
+	public void init(ResourceManager manager) {
+		super.init(manager);
+		sessionManager = manager.getService(CySessionManager.class);
+		saveSessionAsTaskFactory = manager.getService(SaveSessionAsTaskFactory.class);;
+		openSessionTaskFactory = manager.getService(OpenSessionTaskFactory.class);;
+		newSessionTaskFactory = manager.getService(NewSessionTaskFactory.class);;
+	}
+	*/
 
 
 	@GET
 	@Path("/name")
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Get current session file name",
-    notes = "Returns the file name for the current Cytoscape session.",
-    response = SessionNameModel.class)
+	@Operation(summary ="Get current session file name",
+    description ="Returns the file name for the current Cytoscape session.",
+    responses = {
+			@ApiResponse(responseCode = "200", description = "Session name", 
+			             content = { @Content(schema = @Schema(implementation=SessionNameModel.class))})
+	})
 	public SessionNameModel getSessionName() 
 	{
 		String sessionName = sessionManager.getCurrentSessionFileName();
@@ -104,9 +116,12 @@ public class SessionResource extends AbstractResource {
 	
 	@DELETE
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Delete current Session",
-    notes = "This deletes the current session and initializes a new one. A message is returned to indicate the success of the deletion.",
-    response = MessageModel.class)
+	@Operation(summary ="Delete current Session",
+    description ="This deletes the current session and initializes a new one. A message is returned to indicate the success of the deletion.",
+    responses = {
+			@ApiResponse(responseCode = "200", description="A message",
+			             content = { @Content(schema = @Schema(implementation=MessageModel.class))})
+	})
 	public MessageModel deleteSession() {
 
 		try {
@@ -129,11 +144,15 @@ public class SessionResource extends AbstractResource {
 
 	@GET
 	@Produces(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Load a Session from a local file",
-    notes = "Loads a session from a local file and returns the session file name",
-    response = FileModel.class)
-	public FileModel getSessionFromFile(@ApiParam(value = "Session file location as an absolute path", required = true) @QueryParam("file") String file) throws IOException
+	@Operation(summary ="Load a Session from a local file",
+    description ="Loads a session from a local file and returns the session file name",
+    responses = {
+			@ApiResponse(responseCode = "200", description="The loaded file",
+			             content = { @Content(schema = @Schema(implementation=FileModel.class))})
+	})
+	public FileModel getSessionFromFile(@Parameter(description ="Session file location as an absolute path", required = true) @QueryParam("file") String file) throws IOException
 	{
+		logger.debug("File: {}", file);
 		File sessionFile = null;
 		try {
 			sessionFile = new File(file);
@@ -158,10 +177,13 @@ public class SessionResource extends AbstractResource {
 	@POST
 	@Produces(MediaType.APPLICATION_JSON)
 	@Consumes(MediaType.APPLICATION_JSON)
-	@ApiOperation(value = "Save current Session to a file",
-    notes = "Saves the current session to a file. If successful, the session file location will be returned.",
-    response = FileModel.class)
-	public FileModel createSessionFile(@ApiParam(value = "Session file location as an absolute path", required = true) @QueryParam("file") String file) {
+	@Operation(summary ="Save current Session to a file",
+    description ="Saves the current session to a file. If successful, the session file location will be returned.",
+	responses = {
+			@ApiResponse(responseCode = "200", description = "Saved file", 
+			             content = { @Content(schema = @Schema(implementation=FileModel.class))})
+	})
+	public FileModel createSessionFile(@Parameter(description ="Session file location as an absolute path", required = true) @QueryParam("file") String file) {
 		File sessionFile = null;
 		try {
 			sessionFile = new File(file);

@@ -10,13 +10,17 @@ import org.osgi.framework.BundleContext;
 public class BundleResourceProvider {
 	
 	private final Bundle bundle;
+	private final BundleContext bundleContext;
 	
 	public BundleResourceProvider(BundleContext bundleContext) {
-		bundle = bundleContext.getBundle();
+		this.bundle = bundleContext.getBundle();
+		this.bundleContext = bundleContext;
 	}
 	
 	public InputStream getResourceInputStream(String resourcePath) throws IOException {
 		URL url = bundle.getResource(resourcePath);
 		return url.openConnection().getInputStream();
 	}
+
+	public BundleContext getBundleContext() { return bundleContext; }
 }

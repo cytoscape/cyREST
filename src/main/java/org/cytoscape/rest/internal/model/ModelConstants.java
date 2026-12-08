@@ -1,7 +1,5 @@
 package org.cytoscape.rest.internal.model;
 
-import org.cytoscape.rest.internal.CyRESTConstants;
-
 public final class ModelConstants {
 	
 	//public static final String COLUMN_TYPES="Double,String,Boolean,Long,Integer,List";
@@ -77,7 +75,7 @@ public final class ModelConstants {
 			+ "}"
 			+ "```\n";
 	
-	public static final String JAVADOC_BASE_LINK = "https://cytoscape.org/javadoc/" + CyRESTConstants.CYTOSCAPE_API_VERSION + "/";
+	public static final String JAVADOC_BASE_LINK = "https://cytoscape.org/javadoc/current_release/";
 	
 	public static final String VISUAL_PROPERTY_JAVADOC_LINK = JAVADOC_BASE_LINK + "org/cytoscape/view/presentation/property/BasicVisualLexicon.html";
 	public static final String PASSTHROUGH_MAPPING_JAVADOC_LINK = JAVADOC_BASE_LINK + "org/cytoscape/view/vizmap/mappings/PassthroughMapping.html"; 

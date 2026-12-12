@@ -16,6 +16,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 
+import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.ci.model.CIResponse;
@@ -43,6 +44,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * @servicetag Server status
  * 
  */
+@Component(service = PropertiesResource.class, property = { "osgi.jaxrs.resource=true" })
 @Tag(name = CyRESTSwagger.CyRESTSwaggerConfig.PROPERTIES_TAG)
 @Path("/v1/properties")
 public class PropertiesResource extends AbstractResource {

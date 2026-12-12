@@ -6,13 +6,16 @@ import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.task.NetworkViewTaskFactory;
 
-@Component(immediate = true)
+/**
+ * Gives cyREST the "Show Graphics Details" task factory, which /v1/ui/lod uses.
+ */
+@Component(service = LevelOfDetails.class, immediate = true)
 public class LevelOfDetails {
   
 	private NetworkViewTaskFactory lod;
   
 	@Activate
-	public LevelOfDetails(@Reference NetworkViewTaskFactory tf) {
+	public LevelOfDetails(@Reference(target = "(id=showGraphicsDetailsTaskFactory)") NetworkViewTaskFactory tf) {
 		this.lod = tf;
 	}
   

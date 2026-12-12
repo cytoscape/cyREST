@@ -136,6 +136,7 @@ public class JaxrsWhiteboard {
 		final ResourceConfig rc = new ResourceConfig();
 		rc.setApplicationName("cytoscape-rest");
 		rc.register(JacksonFeature.class);
+		rc.register(ObjectMapperProvider.class);
 		rc.register(CORSFilter.class);
 		rc.property(ServerProperties.WADL_FEATURE_DISABLE, true);
 		// Bean validation is not deployed; avoid probing for it

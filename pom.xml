@@ -28,7 +28,7 @@
 	<groupId>org.cytoscape</groupId>
 	<artifactId>cy-rest</artifactId>
 
-	<version>4.0.0</version>
+	<version>4.0.1</version>
 	<packaging>bundle</packaging>
 	<name>cyREST</name>
 
@@ -155,6 +155,9 @@
 							*;resolution:=optional
 						</Import-Package>
 						<Private-Package>${bundle.namespace}.internal.*</Private-Package>
+						<!-- cyREST uses Declarative Services, not CDI. Without this, bnd sees the injection annotations in the
+						     embedded Swagger classes and requires a CDI extender, whose container then fails at startup. -->
+						<_cdiannotations></_cdiannotations>
 						<!-- Apps annotate their REST resources with OpenAPI 3 (@Tag, @Operation, ...). The Swagger builder only
 						     sees those annotations if apps load the same classes, so export them from here. -->
 						<Export-Package>io.swagger.v3.oas.annotations.*;version=${swagger.version}</Export-Package>

@@ -96,11 +96,6 @@ public class CyActivator extends AbstractCyActivator
 		// We need to do these here because the CyServiceRegistrar doesn't provide the createFilter
 		// method.
 		try {
-			resourceManager = new ResourceManager(registrar, resourceProvider, bc,
-			 																			cytoscapeJsReaderFactory, cytoscapeJsWriterFactory, port);
-
-			registerService(bc, resourceManager, ResourceManager.class, new Properties());
-
 			automationAppTracker = new AutomationAppTracker(bc, bc.createFilter(CyRESTConstants.ANY_SERVICE_FILTER));
 			automationAppTracker.open();
 			bc.addBundleListener(automationAppTracker);
@@ -110,7 +105,11 @@ public class CyActivator extends AbstractCyActivator
 			cytoscapeJsReaderFactory = new ServiceTracker(bc, bc.createFilter("(&(objectClass=org.cytoscape.io.read.InputStreamTaskFactory)(id=cytoscapejsNetworkReaderFactory))"), null);
 			cytoscapeJsReaderFactory.open();
 
+			// The trackers have to exist before the ResourceManager is given them
+			resourceManager = new ResourceManager(registrar, resourceProvider, bc,
+			 																			cytoscapeJsReaderFactory, cytoscapeJsWriterFactory, port);
 			resourceManager.setAutomationAppTracker(automationAppTracker);
+			registerService(bc, resourceManager, ResourceManager.class, new Properties());
 
 		} catch (Exception e) {
 			logger.error("Unable to initialize service trackers", e);

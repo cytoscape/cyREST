@@ -63,7 +63,7 @@ public class UIResource extends AbstractResource {
 	@Reference
 	protected CySwingApplication desktop;
 
-	// @Reference
+	@Reference
 	protected LevelOfDetails detailsTF;
 
 	static final String RESOURCE_URN = "ui";
@@ -91,9 +91,6 @@ public class UIResource extends AbstractResource {
 	protected void init(ResourceManager manager) {
 		super.init(manager);
 
-		// This needs to be initialized explicitly
-		detailsTF = manager.getService(LevelOfDetails.class);
-		logger.debug("detailsTF = {}", detailsTF);
 	}
 
 	/*

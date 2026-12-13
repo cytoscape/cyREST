@@ -68,7 +68,7 @@ public class CyActivator extends AbstractCyActivator
 	private CyServiceRegistrar registrar;
 	private static final Logger logger = LoggerFactory.getLogger(CyActivator.class);
 
-	private String port = "1234";
+	private String port = ResourceManager.DEF_PORT_NUMBER.toString();
 	private	AutomationAppTracker automationAppTracker = null;
 	private JaxrsWhiteboard whiteboard = null;
 	private ServiceTracker cytoscapeJsWriterFactory = null;
@@ -91,6 +91,8 @@ public class CyActivator extends AbstractCyActivator
     final CyNetworkManager netMan = getService(bc, CyNetworkManager.class);
 		final CyRootNetworkManager cyRootNetworkManager = getService(bc, CyRootNetworkManager.class);
 		final BundleResourceProvider resourceProvider = new BundleResourceProvider(bc);
+
+		port = resolvePort(bc);
 
 
 		// We need to do these here because the CyServiceRegistrar doesn't provide the createFilter
@@ -195,7 +197,7 @@ public class CyActivator extends AbstractCyActivator
 	 * but that's somewhat intentional.
 	 */
 	public void initiateCall() throws Exception {
-		URL url = new URI("http://"+ResourceManager.HOST+":"+ResourceManager.DEF_PORT_NUMBER+"/v1/version").toURL();
+		URL url = new URI("http://"+ResourceManager.HOST+":"+port+"/v1/version").toURL();
 		logger.debug("Calling {}", url);
 		HttpURLConnection con = (HttpURLConnection) url.openConnection();
 		con.setRequestMethod("GET");
@@ -233,6 +235,49 @@ public class CyActivator extends AbstractCyActivator
 			return new URI("");
 		} catch (URISyntaxException e) {
 			return null;
+		}
+	}
+
+	/**
+	 * The REST port: the -R command line option if given, else rest.port in cytoscape3.props,
+	 * else the default (1234), which is then saved to cytoscape3.props.
+	 */
+	@SuppressWarnings("unchecked")
+	private String resolvePort(BundleContext bc) {
+		final String defaultPort = ResourceManager.DEF_PORT_NUMBER.toString();
+		try {
+			final CyProperty<Properties> commandLineProps =
+					getService(bc, CyProperty.class, "(cyPropertyName=commandline.props)");
+			final String argumentPort = commandLineProps.getProperties().getProperty(ResourceManager.PORT_NUMBER_PROP);
+			if (isValidPort(argumentPort))
+				return argumentPort.trim();
+		} catch (Exception e) {
+			logger.warn("Unable to read the command line properties", e);
+		}
+		try {
+			final Properties props =
+					((CyProperty<Properties>) getService(bc, CyProperty.class, "(cyPropertyName=cytoscape3.props)")).getProperties();
+			final String savedPort = props.getProperty(ResourceManager.PORT_NUMBER_PROP);
+			if (isValidPort(savedPort))
+				return savedPort.trim();
+			if (savedPort != null)
+				logger.warn("Ignoring invalid {} value '{}'; using {}", ResourceManager.PORT_NUMBER_PROP, savedPort, defaultPort);
+			else
+				props.setProperty(ResourceManager.PORT_NUMBER_PROP, defaultPort);
+		} catch (Exception e) {
+			logger.warn("Unable to read cytoscape3.props", e);
+		}
+		return defaultPort;
+	}
+
+	private static boolean isValidPort(String value) {
+		if (value == null)
+			return false;
+		try {
+			final int p = Integer.parseInt(value.trim());
+			return p > 0 && p <= 65535;
+		} catch (NumberFormatException e) {
+			return false;
 		}
 	}
 

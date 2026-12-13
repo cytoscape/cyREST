@@ -52,6 +52,7 @@ import org.cytoscape.view.model.Range;
 import org.cytoscape.view.model.VisualLexicon;
 import org.cytoscape.view.model.VisualProperty;
 import org.cytoscape.view.vizmap.VisualMappingFunction;
+import org.cytoscape.view.vizmap.VisualMappingFunctionFactory;
 import org.cytoscape.view.vizmap.VisualPropertyDependency;
 import org.cytoscape.view.vizmap.VisualStyle;
 import org.cytoscape.view.vizmap.VisualStyleFactory;
@@ -139,6 +140,10 @@ public class StyleResource extends AbstractResource {
 	@Reference
 	protected void init(ResourceManager manager) {
 		super.init(manager);
+		// Populate the mapping factories (discrete, continuous, passthrough). Without this
+		// listener the manager stays empty and every style mapping request fails with an NPE.
+		manager.registerServiceListener(factoryManager, "addFactory", "removeFactory",
+				VisualMappingFunctionFactory.class);
 	}
 
 	/*

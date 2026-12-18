@@ -56,6 +56,8 @@ import org.cytoscape.view.vizmap.VisualMappingFunctionFactory;
 import org.cytoscape.view.vizmap.VisualPropertyDependency;
 import org.cytoscape.view.vizmap.VisualStyle;
 import org.cytoscape.view.vizmap.VisualStyleFactory;
+import org.cytoscape.view.vizmap.events.VisualStyleChangeRecord;
+import org.cytoscape.view.vizmap.events.VisualStyleChangedEvent;
 import org.cytoscape.work.TaskMonitor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -742,6 +744,9 @@ public class StyleResource extends AbstractResource {
 		}
 		
 		cyEventHelper.unsilenceEventSource(style);
+		// The style's own events were silenced above, so tell listeners such as the Style panel
+		// that its mappings changed (CYTOSCAPE-12951)
+		cyEventHelper.addEventPayload(style, new VisualStyleChangeRecord(), VisualStyleChangedEvent.class);
 		return Response.status(Response.Status.CREATED).build();
 	}
 
@@ -828,6 +833,9 @@ public class StyleResource extends AbstractResource {
 		}
 		
 		cyEventHelper.unsilenceEventSource(style);
+		// The style's own events were silenced above, so tell listeners such as the Style panel
+		// that its mappings changed (CYTOSCAPE-12951)
+		cyEventHelper.addEventPayload(style, new VisualStyleChangeRecord(), VisualStyleChangedEvent.class);
 		return Response.ok().build();
 	}
 

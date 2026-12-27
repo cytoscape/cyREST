@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -216,7 +217,8 @@ public class ResourceServicesTest {
 	private CyServiceRegistrar registrar() {
 		final CyServiceRegistrar registrar = mock(CyServiceRegistrar.class);
 		when(registrar.getService(any())).thenAnswer(call -> services.get(call.<Class<?>>getArgument(0)));
-		when(registrar.getService(any(), anyString())).thenAnswer(call -> services.get(call.<Class<?>>getArgument(0)));
+		when(registrar.getService(any(), eq("(id=clearAllEdgeBendsFactory)")))
+				.thenAnswer(call -> services.get(call.<Class<?>>getArgument(0)));
 		doAnswer(call -> {
 			final Object listener = call.getArgument(0);
 			final Class<?> type = call.getArgument(3);

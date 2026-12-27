@@ -118,6 +118,7 @@ public class CollectionResource extends AbstractResource {
 		super();
 		mapper = new ObjectMapper();
 		this.tableMapper = new TableMapper();
+		this.mapper.registerModule(new TableModule());
 	}
 
 	@Reference

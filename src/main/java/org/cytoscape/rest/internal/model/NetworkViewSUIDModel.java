@@ -13,6 +13,10 @@ public class NetworkViewSUIDModel
 	@Schema(description="SUID of the Network View")
 	public Long networkViewSUID;
 	
+	/** For reading request bodies. */
+	public NetworkViewSUIDModel() {
+	}
+
 	public NetworkViewSUIDModel(Long networkViewSUID) {
 		this.networkViewSUID=networkViewSUID;
 	}

@@ -111,6 +111,7 @@ public class AlgorithmicResource extends AbstractResource {
 		final NetworkViewCollectionTaskFactory clearEdgeBends = manager.getService(NetworkViewCollectionTaskFactory.class, "(id=clearAllEdgeBendsFactory)");
 
 		edgeBundler = new EdgeBundlerImpl(edgeBundlerTF);
+		clearAllEdgeBends = new ClearAllEdgeBendsImpl(clearEdgeBends);
 	}
 
 	/*

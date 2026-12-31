@@ -146,6 +146,9 @@ public class StyleResource extends AbstractResource {
 		// listener the manager stays empty and every style mapping request fails with an NPE.
 		manager.registerServiceListener(factoryManager, "addFactory", "removeFactory",
 				VisualMappingFunctionFactory.class);
+		// Finds the Cytoscape.js style writer, used by GET /v1/styles/{name}.json
+		manager.registerServiceListener(writerListener, "registerFactory", "unregisterFactory",
+				VizmapWriterFactory.class);
 	}
 
 	/*

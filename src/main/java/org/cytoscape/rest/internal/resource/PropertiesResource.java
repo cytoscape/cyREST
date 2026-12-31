@@ -20,6 +20,7 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Reference;
 
 import org.cytoscape.ci.model.CIResponse;
+import org.cytoscape.property.CyProperty;
 import org.cytoscape.rest.internal.model.CyPropertyModel;
 import org.cytoscape.rest.internal.model.CyPropertyValueModel;
 import org.cytoscape.rest.internal.task.CyPropertyListener;
@@ -79,6 +80,7 @@ public class PropertiesResource extends AbstractResource {
 	protected void init(ResourceManager manager) {
 		super.init(manager);
 		cyPropertyListener = new CyPropertyListener();
+		manager.registerServiceListener(cyPropertyListener, "addCyProperty", "removeCyProperty", CyProperty.class);
 	}
 
 	/*

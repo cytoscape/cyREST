@@ -95,7 +95,7 @@ public class NetworkNameResource extends AbstractResource {
 										    schema = @Schema(implementation = SUIDNameModel.class)))
 								 }),
 	})
-  @Path("/network.names")
+  @Path("/networks.names")
 	public List<Map<String,Object>> getNetworksNames(
 			@Parameter(description=COLUMN_DESCRIPTION) @QueryParam("column") String column,
 			@Parameter(description=QUERY_STRING_DESCRIPTION) @QueryParam("query") String query) {

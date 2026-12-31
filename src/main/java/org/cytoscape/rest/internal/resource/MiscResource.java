@@ -67,7 +67,7 @@ public class MiscResource extends AbstractResource {
   @Produces("application/json")
   public ServerStatusModel getStatus() {
     ServerStatusModel output = new ServerStatusModel();
-    // output.setAllAppsStarted(allAppsStartedListener.getAllAppsStarted());
+    output.setAllAppsStarted(manager.getAllAppsStartedListener().getAllAppsStarted());
     return output;
   }
 

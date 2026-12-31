@@ -111,6 +111,8 @@ public class CyActivator extends AbstractCyActivator
 			resourceManager = new ResourceManager(registrar, resourceProvider, bc,
 			 																			cytoscapeJsReaderFactory, cytoscapeJsWriterFactory, port);
 			resourceManager.setAutomationAppTracker(automationAppTracker);
+			// Without this, GET /v1/ never reports allAppsStarted: true
+			registerService(bc, resourceManager.getAllAppsStartedListener(), AppsFinishedStartingListener.class, new Properties());
 			registerService(bc, resourceManager, ResourceManager.class, new Properties());
 
 		} catch (Exception e) {

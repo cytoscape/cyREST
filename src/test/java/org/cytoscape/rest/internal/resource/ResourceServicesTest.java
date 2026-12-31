@@ -1,6 +1,7 @@
 package org.cytoscape.rest.internal.resource;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -23,6 +24,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
+import org.cytoscape.app.event.AppsFinishedStartingEvent;
 import org.cytoscape.application.CyApplicationManager;
 import org.cytoscape.io.read.CyNetworkReader;
 import org.cytoscape.io.read.InputStreamTaskFactory;
@@ -100,6 +102,16 @@ public class ResourceServicesTest {
 		assertTrue(method.isAnnotationPresent(GET.class));
 		assertEquals("/v1/networks.names", NetworkNameResource.class.getAnnotation(Path.class).value()
 				+ method.getAnnotation(Path.class).value());
+	}
+
+	@Test
+	public void statusReportsWhenAllAppsHaveStarted() throws Exception {
+		final MiscResource resource = start(new MiscResource());
+		assertFalse(resource.getStatus().getAllAppsStarted());
+
+		manager.getAllAppsStartedListener().handleEvent(new AppsFinishedStartingEvent(this));
+
+		assertTrue(resource.getStatus().getAllAppsStarted());
 	}
 
 	@Test

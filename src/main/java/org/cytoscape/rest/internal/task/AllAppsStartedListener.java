@@ -5,7 +5,8 @@ import org.cytoscape.app.event.AppsFinishedStartingListener;
 
 public class AllAppsStartedListener implements AppsFinishedStartingListener{
 
-	private boolean allAppsStarted = false;
+	// Set by the thread that starts the apps, read by REST request threads
+	private volatile boolean allAppsStarted = false;
 	
 	public boolean getAllAppsStarted() {
 		return allAppsStarted;

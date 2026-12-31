@@ -30,6 +30,7 @@ public class ResourceManager {
 
 	public CyServiceRegistrar serviceRegistrar;
 	public AutomationAppTracker appTracker;
+	private final AllAppsStartedListener allAppsStartedListener = new AllAppsStartedListener();
 	public CyNetworkViewWriterFactoryManager viewWriterFactoryManager;
 	public ServiceTracker cytoscapeJsWriterFactory;
 	public ServiceTracker cytoscapeJsReaderFactory;
@@ -88,6 +89,11 @@ public class ResourceManager {
 
 	public void setAutomationAppTracker(AutomationAppTracker appTracker) {
 		this.appTracker = appTracker;
+	}
+
+	/** Knows whether Cytoscape has finished starting its apps. CyActivator registers it as an event listener. */
+	public AllAppsStartedListener getAllAppsStartedListener() {
+		return allAppsStartedListener;
 	}
 
 	public String getCyRESTPort() { return cyRESTPort; }

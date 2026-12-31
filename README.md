@@ -27,8 +27,8 @@ From Cytoscape 3.3.0, cyREST is a ___Core App___:
 __An app to control [Cytoscape](http://www.cytoscape.org) from [RStudio](http://www.rstudio.com/), [Jupyter Notebook](http://jupyter.org/), [Node.js](http://nodejs.org/) or other programming languages.__
 
 ## System Requirements
-* [Java 11](https://adoptopenjdk.net/)
-* [Cytoscape 3.8.0+](http://www.cytoscape.org/)
+* [Java 25](https://adoptopenjdk.net/)
+* [Cytoscape 3.11.0+](http://www.cytoscape.org/)
 
 ## Documentation
 * CyREST API docs are available within Cytoscape main menu through the `Help &rarr; Automation sub-menu`.
@@ -52,7 +52,7 @@ And of course, pull requests are always welcome!
 * Documentation: [CC BY-SA 4.0](http://creativecommons.org/licenses/by-sa/4.0/)
 
 ----
-&copy; 2014-2016 [Cytoscape Consortium](http://www.cytoscape.org/).
+&copy; 2014-2026 [Cytoscape Consortium](http://www.cytoscape.org/).
 
 Developed and maintained by [Keiichiro Ono](http://keiono.github.io/), [UCSD Trey Ideker Lab](http://idekerlab.ucsd.edu/Pages/default.aspx).
 

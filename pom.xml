@@ -472,6 +472,13 @@
 			<version>5.18.0</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- Jersey needs an injection manager to run in unit tests; at runtime the cytoscape-rest feature provides it -->
+		<dependency>
+			<groupId>org.glassfish.jersey.inject</groupId>
+			<artifactId>jersey-hk2</artifactId>
+			<version>${jersey.version}</version>
+			<scope>test</scope>
+		</dependency>
 		<!-- Cytoscape test support: NetworkTestSupport (model-impl), NetworkViewTestSupport (ding-presentation-impl) -->
 		<dependency>
 			<groupId>org.cytoscape</groupId>

@@ -1,13 +1,17 @@
 package org.cytoscape.rest.internal.jaxrs;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Dictionary;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.cytoscape.rest.internal.resource.CORSFilter;
 import org.cytoscape.rest.internal.task.AutomationAppTracker;
@@ -20,8 +24,12 @@ import org.osgi.framework.ServiceRegistration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.servlet.GenericServlet;
 import jakarta.servlet.Servlet;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * A small, self-contained JAX-RS "whiteboard" for Cytoscape.
@@ -43,9 +51,13 @@ public class JaxrsWhiteboard {
 	/** Wait a little after the last change so a burst of app start-ups causes a single reload. */
 	private static final long RELOAD_DELAY_MS = 500;
 
+	/** How often a failed reload is repeated (with increasing delays) before waiting for the next service change. */
+	private static final int MAX_RETRIES = 5;
+
 	private final BundleContext bc;
 	private final AutomationAppTracker tracker;
 	private final ScheduledExecutorService executor;
+	private final AtomicInteger failures = new AtomicInteger();
 
 	private ScheduledFuture<?> pendingReload;
 	private DynamicServletContainer container;
@@ -68,7 +80,7 @@ public class JaxrsWhiteboard {
 			return;
 
 		installRuntimeDelegate();
-		container = new DynamicServletContainer(buildConfig());
+		container = new DynamicServletContainer(this::buildConfig, this::scheduleRetry);
 
 		Dictionary<String, Object> props = new Hashtable<>();
 		props.put("osgi.http.whiteboard.servlet.pattern", "/*");
@@ -77,6 +89,8 @@ public class JaxrsWhiteboard {
 		registration = bc.registerService(Servlet.class, container, props);
 
 		tracker.setChangeListener(this::scheduleReload);
+		// Pick up services that arrived after the servlet was initialized but before the listener was set
+		scheduleReload();
 		logger.info("Cytoscape REST (Jersey) servlet registered with the HTTP whiteboard");
 	}
 
@@ -100,9 +114,27 @@ public class JaxrsWhiteboard {
 	private synchronized void scheduleReload() {
 		if (stopped || container == null)
 			return;
+		failures.set(0);
 		if (pendingReload != null)
 			pendingReload.cancel(false);
 		pendingReload = executor.schedule(this::reload, RELOAD_DELAY_MS, TimeUnit.MILLISECONDS);
+	}
+
+	/**
+	 * Try again after a failure. This is also called while the HTTP whiteboard initializes the servlet, possibly while
+	 * another thread is inside {@link #start()} or {@link #stop()}, so it must not lock this object.
+	 */
+	private void scheduleRetry() {
+		final int attempt = failures.incrementAndGet();
+		if (attempt > MAX_RETRIES) {
+			logger.error("Giving up reloading the Cytoscape REST application until REST services change");
+			return;
+		}
+		try {
+			executor.schedule(this::reload, RELOAD_DELAY_MS << (attempt - 1), TimeUnit.MILLISECONDS);
+		} catch (RejectedExecutionException e) {
+			// stopped
+		}
 	}
 
 	private void reload() {
@@ -113,9 +145,11 @@ public class JaxrsWhiteboard {
 		if (c == null)
 			return;
 		try {
-			c.reloadWith(buildConfig());
+			c.reload();
+			failures.set(0);
 		} catch (Throwable t) {
 			logger.error("Unable to reload the Cytoscape REST application", t);
+			scheduleRetry();
 		}
 	}
 
@@ -154,57 +188,106 @@ public class JaxrsWhiteboard {
 	}
 
 	/**
-	 * Jersey's servlet container, but able to switch to a new application while running, and safe to be told about a
-	 * new application before the HTTP whiteboard has initialised it.
+	 * A servlet that delegates to a Jersey {@link ServletContainer} and replaces it when the application changes.
+	 * <p>
+	 * {@link ServletContainer#reload(ResourceConfig)} is not used: it is not thread safe, and it shuts the running
+	 * application down before it builds the new one, so that after one failure every later reload fails as well.
+	 * Here the new application is built first and the running one is only replaced when that succeeded.
+	 * <p>
+	 * The servlet is initialized by the HTTP whiteboard on its own thread, at any time relative to {@link #reload()}, and
+	 * may be destroyed and initialized again. {@code lock} serializes all of these. The configuration is always obtained
+	 * while holding it, so the application built last also has the latest services. Requests never take the lock.
 	 */
-	private static class DynamicServletContainer extends ServletContainer {
+	static class DynamicServletContainer extends GenericServlet {
 		private static final long serialVersionUID = 1L;
 
-		private volatile boolean initialized;
-		private volatile ResourceConfig pending;
+		private final transient Object lock = new Object();
+		private final transient Supplier<ResourceConfig> configSupplier;
+		private final transient Runnable initFailureHandler;
 
-		DynamicServletContainer(ResourceConfig rc) {
-			super(rc);
+		/** Guarded by lock */
+		private boolean initialized;
+		private transient volatile ServletContainer delegate;
+
+		DynamicServletContainer(Supplier<ResourceConfig> configSupplier, Runnable initFailureHandler) {
+			this.configSupplier = configSupplier;
+			this.initFailureHandler = initFailureHandler;
 		}
 
 		@Override
-		public void init() throws ServletException {
+		public void init() {
 			try {
-				super.init();
+				synchronized (lock) {
+					initialized = true;
+					replaceDelegate();
+				}
 			} catch (Throwable t) {
-				// Jetty reports a failed servlet as a bare 404; make sure the cause is visible.
+				// Do not fail the servlet: that would be permanent, while a later reload can still succeed.
 				logger.error("Jersey servlet failed to initialize", t);
-				if (t instanceof ServletException)
-					throw (ServletException) t;
-				throw new ServletException(t);
-			}
-			initialized = true;
-			logModel();
-			final ResourceConfig rc = pending;
-			if (rc != null) {
-				pending = null;
-				reload(rc);
+				initFailureHandler.run();
 			}
 		}
 
-		void logModel() {
+		/** Switch to an application with the current services. Before init() there is nothing to do: it will use them. */
+		void reload() throws ServletException {
+			synchronized (lock) {
+				if (initialized)
+					replaceDelegate();
+			}
+		}
+
+		@Override
+		public void destroy() {
+			synchronized (lock) {
+				initialized = false;
+				final ServletContainer old = delegate;
+				delegate = null;
+				shutdown(old);
+			}
+		}
+
+		@Override
+		public void service(ServletRequest request, ServletResponse response) throws ServletException, IOException {
+			final ServletContainer current = delegate;
+			if (current != null)
+				current.service(request, response);
+			else
+				((HttpServletResponse) response).sendError(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+		}
+
+		ServletContainer getDelegate() {
+			return delegate;
+		}
+
+		/** Call with the lock held. */
+		private void replaceDelegate() throws ServletException {
+			final ServletContainer next = new ServletContainer(configSupplier.get());
+			next.init(getServletConfig());
+			final ServletContainer old = delegate;
+			delegate = next;
+			logModel(next);
+			shutdown(old);
+		}
+
+		private static void shutdown(ServletContainer old) {
+			if (old == null)
+				return;
+			try {
+				old.destroy();
+			} catch (Throwable t) {
+				logger.warn("Error shutting down the previous Cytoscape REST application", t);
+			}
+		}
+
+		private static void logModel(ServletContainer container) {
 			try {
 				final StringBuilder sb = new StringBuilder();
-				for (Object o : getApplicationHandler().getConfiguration().getInstances())
+				for (Object o : container.getApplicationHandler().getConfiguration().getInstances())
 					sb.append(' ').append(o.getClass().getSimpleName());
 				logger.info("Cytoscape REST: Jersey application instances:{}", sb.length() == 0 ? " (none)" : sb);
 			} catch (Throwable t) {
 				logger.error("Unable to inspect the Jersey resource model", t);
 			}
-		}
-
-		void reloadWith(ResourceConfig rc) {
-			if (initialized) {
-				reload(rc);
-				logModel();
-			}
-			else
-				pending = rc;
 		}
 	}
 }
